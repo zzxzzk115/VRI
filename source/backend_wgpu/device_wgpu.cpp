@@ -162,7 +162,15 @@ namespace vri::wgpu
         }
 
         WGPUInstanceDescriptor instanceDesc = {};
-        m_instance                          = wgpuCreateInstance(&instanceDesc);
+#if !defined(__EMSCRIPTEN__)
+        // Vulkan, Direct3D 12 and Metal only. While wgpu-native looks for adapters, its OpenGL backend makes contexts
+        // of its own current and leaves none current, which breaks a VRI GL device on the same thread.
+        WGPUInstanceExtras extras = {};
+        extras.chain.sType        = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
+        extras.backends           = WGPUInstanceBackend_Primary;
+        instanceDesc.nextInChain  = &extras.chain;
+#endif
+        m_instance = wgpuCreateInstance(&instanceDesc);
         if (!m_instance)
         {
             ReportError("wgpuCreateInstance failed");
@@ -184,7 +192,11 @@ namespace vri::wgpu
         auto* self = static_cast<DeviceWGPU*>(ud1);
         if (status != WGPURequestAdapterStatus_Success || !adapter)
         {
+#if defined(__EMSCRIPTEN__)
             self->ReportError("no WebGPU adapter");
+#else
+            self->ReportError("no WebGPU adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)");
+#endif
             self->FinishInit(VriResult_Failure);
             return;
         }

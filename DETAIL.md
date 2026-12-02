@@ -274,6 +274,12 @@ them on reset or destruction.
   for 3D buffer ↔ texture copies whose buffer pads each slice (`bufferImageHeight` larger than the copy
   height), which wgpu-native's Direct3D 12 backend misplaced. VRI issues such copies as one copy rather
   than slice by slice.
+- **Desktop WebGPU uses Vulkan, Direct3D 12 or Metal only.** Since 0.3.11 VRI asks wgpu-native for its
+  primary backends and leaves out its OpenGL and Direct3D 11 ones. While wgpu-native looked for adapters, its
+  OpenGL backend made contexts of its own current and left none current afterwards. A VRI GL device on the same
+  thread then failed every call with `GL_INVALID_OPERATION`, even after the WebGPU device was destroyed. On a
+  desktop machine with none of the three APIs, `vriCreateDevice` for WebGPU now fails with the error "no WebGPU
+  adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)". WebGPU in the browser is unchanged.
 - **External memory / interop** exports OS handles (Win32 / fd) for a buffer/texture's backing
   memory and for timeline fences (`ext/vri_ext_external.h`), so a **CUDA** kernel — or OptiX,
   NVENC, another process, or another graphics API — can import the same memory and timeline.
