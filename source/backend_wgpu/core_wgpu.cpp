@@ -1914,6 +1914,8 @@ namespace vri::wgpu
                     pending->status = WGPUQueueWorkDoneStatus_Error;
                     pending->done.store(false, std::memory_order_relaxed);
                 }
+                q->signalCapacity = (std::max)(q->signalCapacity, submit->signalFenceNum);
+                pending->signals.reserve(q->signalCapacity);
                 for (uint32_t i = 0; i < submit->signalFenceNum; ++i)
                 {
                     const auto& signal = submit->signalFences[i];

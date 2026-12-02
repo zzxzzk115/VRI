@@ -162,7 +162,15 @@ namespace vri::wgpu
         }
 
         WGPUInstanceDescriptor instanceDesc = {};
-        m_instance                          = wgpuCreateInstance(&instanceDesc);
+#if !defined(__EMSCRIPTEN__)
+        // Vulkan, Direct3D 12 and Metal only. While wgpu-native looks for adapters, its OpenGL backend makes contexts
+        // of its own current and leaves none current, which breaks a VRI GL device on the same thread.
+        WGPUInstanceExtras extras = {};
+        extras.chain.sType        = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
+        extras.backends           = WGPUInstanceBackend_Primary;
+        instanceDesc.nextInChain  = &extras.chain;
+#endif
+        m_instance = wgpuCreateInstance(&instanceDesc);
         if (!m_instance)
         {
             ReportError("wgpuCreateInstance failed");
@@ -184,7 +192,11 @@ namespace vri::wgpu
         auto* self = static_cast<DeviceWGPU*>(ud1);
         if (status != WGPURequestAdapterStatus_Success || !adapter)
         {
+#if defined(__EMSCRIPTEN__)
             self->ReportError("no WebGPU adapter");
+#else
+            self->ReportError("no WebGPU adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)");
+#endif
             self->FinishInit(VriResult_Failure);
             return;
         }
@@ -265,6 +277,14 @@ namespace vri::wgpu
         self->m_queue           = wgpuDeviceGetQueue(device);
         self->m_queueObj.device = self;
         self->m_queueObj.queue  = self->m_queue;
+        self->m_queueObj.completions.reserve(kReservedCompletions);
+        self->m_queueObj.spareCompletions.reserve(kReservedCompletions);
+        for (size_t i = 0; i < kReservedCompletions; ++i)
+        {
+            auto record = std::make_unique<SubmissionCompletionWGPU>();
+            record->signals.reserve(kReservedSignals);
+            self->m_queueObj.spareCompletions.push_back(std::move(record));
+        }
 
         self->FillDeviceDesc();
         self->m_desc.coordinates = self->m_coordinates;
@@ -329,6 +349,8 @@ namespace vri::wgpu
         m_desc.viewportMaxNum = 1;
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // Every queue type is the device's one WebGPU queue.
+        m_desc.hasAsyncComputeQueue = VRI_FALSE;
         // WebGPU compute is wired (CreateComputePipeline + compute pass / CmdDispatch),
         // on both native (wgpu-native) and the browser (emdawnwebgpu).
         m_desc.hasComputeShader = VRI_TRUE;

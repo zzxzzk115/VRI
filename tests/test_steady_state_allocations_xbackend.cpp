@@ -1,7 +1,9 @@
 // A frame of the commands a renderer records every frame makes no heap allocation once warmed up, on every backend
 // that comes up: resetting the allocator, barriers, a render pass with a pipeline, a descriptor set, vertex and
 // index buffers, viewport, scissor and draws, buffer and texture copies, an upload, a readback, a compute dispatch
-// where compute exists, and the submission.
+// where compute exists, and the submission. Each backend runs once as is, and once with VRI's validation layer
+// (enableValidation), which wraps every call; for Vulkan that pass leaves the Khronos validation layer out (see
+// CreateDevice).
 //
 // This binary's global operator new counts the allocations made on the test's own thread while a frame is recorded
 // and submitted. It counts what VRI's C++ code allocates; drivers and the Rust wgpu-native allocate through their
@@ -102,6 +104,36 @@ namespace
 {
     constexpr uint32_t kSize = 64; // 256-byte RGBA8 rows, the copy pitch D3D12 and WebGPU require
 
+    // Creates a device. enableValidation turns on VRI's validation layer and the Khronos Vulkan validation layer
+    // together, but the Khronos layer's own allocations are not VRI's: on Linux it is a C++ shared library whose
+    // operator new resolves to the one this binary replaces, so they would be counted (on Windows the layer DLL uses
+    // its own C runtime and they are not). So for Vulkan with validation, the Vulkan loader leaves the Khronos layer
+    // out through its VK_LOADER_LAYERS_DISABLE variable, read when the instance is created (loader 1.3.234 or later),
+    // and these passes check VRI's own layer without native validation. The variable is restored afterwards.
+    VriResult CreateDevice(const VriDeviceCreationDesc& dc, VriDevice** dev)
+    {
+        if (dc.graphicsAPI != VriGraphicsAPI_Vulkan || dc.enableValidation == VRI_FALSE)
+            return vriCreateDevice(&dc, dev);
+        const char* const name     = "VK_LOADER_LAYERS_DISABLE";
+        const char*       previous = std::getenv(name);
+        const std::string saved    = previous ? previous : "";
+#if defined(_WIN32)
+        _putenv_s(name, "VK_LAYER_KHRONOS_validation");
+#else
+        setenv(name, "VK_LAYER_KHRONOS_validation", 1);
+#endif
+        const VriResult result = vriCreateDevice(&dc, dev);
+#if defined(_WIN32)
+        _putenv_s(name, saved.c_str()); // an empty value removes the variable
+#else
+        if (previous)
+            setenv(name, saved.c_str(), 1);
+        else
+            unsetenv(name);
+#endif
+        return result;
+    }
+
     struct Shaders
     {
         const void* vs;
@@ -173,19 +205,21 @@ namespace
         c.CmdBarrier(cmd, &g);
     }
 
-    void Check(VriGraphicsAPI api, const char* name, const Shaders& shaders)
+    void Check(VriGraphicsAPI api, const char* name, const Shaders& shaders, bool validation)
     {
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
         dc.graphicsAPI            = api;
         dc.bestEffort             = VRI_TRUE;
+        dc.enableValidation       = validation ? VRI_TRUE : VRI_FALSE;
         VriDevice* dev            = nullptr;
-        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+        if (CreateDevice(dc, &dev) != VriResult_Success)
         {
             MESSAGE("[" << std::string(name) << "] unavailable - skipped");
             return;
         }
-        INFO(std::string(name));
+        const std::string label = std::string(name) + (validation ? " with VRI validation" : "");
+        INFO(label);
         VriCoreInterface c {};
         REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
         VriQueue* queue = nullptr;
@@ -530,6 +564,200 @@ namespace
             c.DestroyTexture(t);
         vriDestroyDevice(dev);
     }
+
+    // Several submissions per frame: one signals a fence, one waits on it and signals two fences, one signals
+    // nothing, and one signals the second fence again. The host then waits for both fences.
+    void CheckSubmissions(VriGraphicsAPI api, const char* name, bool validation)
+    {
+        VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
+        dc.graphicsAPI           = api;
+        dc.bestEffort            = VRI_TRUE;
+        dc.enableValidation      = validation ? VRI_TRUE : VRI_FALSE;
+        VriDevice* dev           = nullptr;
+        if (CreateDevice(dc, &dev) != VriResult_Success)
+        {
+            MESSAGE("[" << std::string(name) << "] unavailable - skipped");
+            return;
+        }
+        const std::string label = std::string(name) + (validation ? " with VRI validation" : "");
+        INFO(label);
+        VriCoreInterface c {};
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+        VriQueue* queue = nullptr;
+        REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
+        VriBuffer*           source = Buffer(c, dev, 256, VriBufferUsage_TransferSrc, VriMemoryLocation_HostUpload);
+        VriBuffer*           target = Buffer(c, dev, 256, VriBufferUsage_TransferDst, VriMemoryLocation_Device);
+        VriCommandAllocator* alloc  = nullptr;
+        REQUIRE(c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) == VriResult_Success);
+        VriCommandBuffer* cmds[4] = {};
+        for (VriCommandBuffer*& cmd : cmds)
+            REQUIRE(c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success);
+        VriFence* first  = nullptr;
+        VriFence* second = nullptr;
+        REQUIRE(c.CreateFence(dev, 0, &first) == VriResult_Success);
+        REQUIRE(c.CreateFence(dev, 0, &second) == VriResult_Success);
+
+        uint64_t   firstValue  = 0;
+        uint64_t   secondValue = 0;
+        const auto frame       = [&] {
+            c.ResetCommandAllocator(alloc);
+            for (VriCommandBuffer* cmd : cmds)
+            {
+                REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+                VriBufferCopyDesc copy {};
+                copy.size = 256;
+                c.CmdCopyBuffer(cmd, target, source, &copy);
+                REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+            }
+            const auto submit = [&](VriCommandBuffer*         cmd,
+                                    const VriFenceSubmitDesc* waits,
+                                    uint32_t                  waitNum,
+                                    const VriFenceSubmitDesc* signals,
+                                    uint32_t                  signalNum) {
+                VriQueueSubmitDesc sd {};
+                sd.commandBuffers   = &cmd;
+                sd.commandBufferNum = 1;
+                sd.waitFences       = waits;
+                sd.waitFenceNum     = waitNum;
+                sd.signalFences     = signals;
+                sd.signalFenceNum   = signalNum;
+                REQUIRE(c.QueueSubmit(queue, &sd) == VriResult_Success);
+            };
+            const VriFenceSubmitDesc signalFirst {first, ++firstValue, VriPipelineStage_AllCommands};
+            submit(cmds[0], nullptr, 0, &signalFirst, 1);
+            const VriFenceSubmitDesc waitFirst = signalFirst;
+            const VriFenceSubmitDesc signalBoth[2] {{first, ++firstValue, VriPipelineStage_AllCommands},
+                                                    {second, ++secondValue, VriPipelineStage_AllCommands}};
+            submit(cmds[1], &waitFirst, 1, signalBoth, 2);
+            submit(cmds[2], nullptr, 0, nullptr, 0);
+            const VriFenceSubmitDesc signalSecond {second, ++secondValue, VriPipelineStage_AllCommands};
+            submit(cmds[3], nullptr, 0, &signalSecond, 1);
+            c.Wait(first, firstValue);
+            c.Wait(second, secondValue);
+        };
+
+        for (int i = 0; i < 3; ++i)
+            frame();
+        for (int i = 0; i < 16; ++i)
+        {
+            t_allocations = 0;
+            t_counting    = true;
+            frame();
+            t_counting = false;
+            CAPTURE(i);
+            CHECK(t_allocations == 0);
+        }
+
+        c.DeviceWaitIdle(dev);
+        c.DestroyFence(second);
+        c.DestroyFence(first);
+        c.DestroyCommandAllocator(alloc);
+        c.DestroyBuffer(target);
+        c.DestroyBuffer(source);
+        vriDestroyDevice(dev);
+    }
+
+    // More than WebGPU reserves when its queue is created (8 completion records of 4 signal fences each, see
+    // objects_wgpu.h): 12 signaling submissions per frame, one of them signaling 6 fences. WebGPU then grows its
+    // pool and records once, up to the most submissions in flight at the same moment. That moment depends on how fast
+    // the GPU finishes, so the growth can come in any of the measured frames, but its total cannot grow with the
+    // number of frames. Every other backend allocates nothing.
+    void CheckSubmissionsBeyondReserve(VriGraphicsAPI api, const char* name)
+    {
+        VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
+        dc.graphicsAPI           = api;
+        dc.bestEffort            = VRI_TRUE;
+        VriDevice* dev           = nullptr;
+        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+        {
+            MESSAGE("[" << std::string(name) << "] unavailable - skipped");
+            return;
+        }
+        INFO(std::string(name));
+        VriCoreInterface c {};
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+        VriQueue* queue = nullptr;
+        REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
+        VriBuffer*           source   = Buffer(c, dev, 256, VriBufferUsage_TransferSrc, VriMemoryLocation_HostUpload);
+        VriBuffer*           target   = Buffer(c, dev, 256, VriBufferUsage_TransferDst, VriMemoryLocation_Device);
+        constexpr uint32_t   kSubmits = 12;
+        constexpr uint32_t   kFences  = 6;
+        VriCommandAllocator* alloc    = nullptr;
+        REQUIRE(c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) == VriResult_Success);
+        VriCommandBuffer* cmds[kSubmits] = {};
+        for (VriCommandBuffer*& cmd : cmds)
+            REQUIRE(c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success);
+        VriFence* fences[kFences] = {};
+        uint64_t  values[kFences] = {};
+        for (VriFence*& fence : fences)
+            REQUIRE(c.CreateFence(dev, 0, &fence) == VriResult_Success);
+
+        const auto frame = [&] {
+            c.ResetCommandAllocator(alloc);
+            for (VriCommandBuffer* cmd : cmds)
+            {
+                REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+                VriBufferCopyDesc copy {};
+                copy.size = 256;
+                c.CmdCopyBuffer(cmd, target, source, &copy);
+                REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+            }
+            for (uint32_t i = 0; i < kSubmits; ++i)
+            {
+                VriFenceSubmitDesc signals[kFences] = {};
+                uint32_t           signalNum        = 0;
+                if (i == 0)
+                {
+                    for (uint32_t f = 0; f < kFences; ++f)
+                        signals[signalNum++] = {fences[f], ++values[f], VriPipelineStage_AllCommands};
+                }
+                else
+                {
+                    const uint32_t f     = i % kFences;
+                    signals[signalNum++] = {fences[f], ++values[f], VriPipelineStage_AllCommands};
+                }
+                VriQueueSubmitDesc sd {};
+                sd.commandBuffers   = &cmds[i];
+                sd.commandBufferNum = 1;
+                sd.signalFences     = signals;
+                sd.signalFenceNum   = signalNum;
+                REQUIRE(c.QueueSubmit(queue, &sd) == VriResult_Success);
+            }
+            for (uint32_t f = 0; f < kFences; ++f)
+                c.Wait(fences[f], values[f]);
+        };
+
+        // One frame first, so a backend's own arrays have met 12 submissions and 6 fences.
+        frame();
+        uint64_t total = 0;
+        for (int i = 0; i < 64; ++i)
+        {
+            t_allocations = 0;
+            t_counting    = true;
+            frame();
+            t_counting = false;
+            total += t_allocations;
+        }
+        MESSAGE("[" << std::string(name) << "] allocations in 64 frames beyond the reserve: " << total);
+        if (api == VriGraphicsAPI_WebGPU)
+        {
+            // At most: 4 records past the 8 reserved (a record and its fences each), the reserved records' fences
+            // growing to 6 once each, and the two record vectors growing once each.
+            CHECK(total <= 4 * 2 + 12 + 2);
+        }
+        else
+        {
+            CHECK(total == 0);
+        }
+
+        c.DeviceWaitIdle(dev);
+        for (VriFence* fence : fences)
+            c.DestroyFence(fence);
+        c.DestroyCommandAllocator(alloc);
+        c.DestroyBuffer(target);
+        c.DestroyBuffer(source);
+        vriDestroyDevice(dev);
+    }
 } // namespace
 
 TEST_CASE("Steady-state frames make no heap allocation in VRI")
@@ -552,8 +780,31 @@ TEST_CASE("Steady-state frames make no heap allocation in VRI")
                         sizeof(g_triangleTexDxbcPS),
                         g_computeFillDxbcCS,
                         sizeof(g_computeFillDxbcCS)};
-    Check(VriGraphicsAPI_Vulkan, "Vulkan", spirv);
-    Check(VriGraphicsAPI_D3D12, "D3D12", dxbc);
-    Check(VriGraphicsAPI_OpenGL, "OpenGL", spirv);
-    Check(VriGraphicsAPI_WebGPU, "WebGPU", wgsl);
+    // Once without validation, and once with VRI's validation layer, which wraps every call.
+    for (const bool validation : {false, true})
+    {
+        Check(VriGraphicsAPI_Vulkan, "Vulkan", spirv, validation);
+        Check(VriGraphicsAPI_D3D12, "D3D12", dxbc, validation);
+        Check(VriGraphicsAPI_OpenGL, "OpenGL", spirv, validation);
+        Check(VriGraphicsAPI_WebGPU, "WebGPU", wgsl, validation);
+    }
+}
+
+TEST_CASE("Steady-state submissions make no heap allocation in VRI: several per frame, several signal fences")
+{
+    for (const bool validation : {false, true})
+    {
+        CheckSubmissions(VriGraphicsAPI_Vulkan, "Vulkan", validation);
+        CheckSubmissions(VriGraphicsAPI_D3D12, "D3D12", validation);
+        CheckSubmissions(VriGraphicsAPI_OpenGL, "OpenGL", validation);
+        CheckSubmissions(VriGraphicsAPI_WebGPU, "WebGPU", validation);
+    }
+}
+
+TEST_CASE("Submissions beyond WebGPU's reserve grow its pool once, not every frame")
+{
+    CheckSubmissionsBeyondReserve(VriGraphicsAPI_Vulkan, "Vulkan");
+    CheckSubmissionsBeyondReserve(VriGraphicsAPI_D3D12, "D3D12");
+    CheckSubmissionsBeyondReserve(VriGraphicsAPI_OpenGL, "OpenGL");
+    CheckSubmissionsBeyondReserve(VriGraphicsAPI_WebGPU, "WebGPU");
 }

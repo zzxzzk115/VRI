@@ -219,6 +219,9 @@ namespace vri::mtl
 
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // Compute has its own MTLCommandQueue (made with the device), so its command buffers may run alongside
+        // graphics.
+        m_desc.hasAsyncComputeQueue = VRI_TRUE;
         m_desc.hasComputeShader = VRI_TRUE;
         m_desc.hasClearStorageBuffer = VRI_TRUE;
         m_desc.hasClearStorageTexture = VRI_TRUE;

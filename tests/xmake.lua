@@ -33,6 +33,7 @@ target("vri-tests")
     add_files("test_resource_desc_xbackend.cpp") -- invalid buffer/texture descriptions refused alike everywhere
     add_files("test_cube_array_xbackend.cpp") -- a CubeArray of two cubes holds twelve distinct layer-faces
     add_files("test_texture_types_gl.cpp")    -- GL refuses 1D, multisample-array and (on GLES) cube-array textures
+    add_files("test_gl_then_webgpu_xbackend.cpp") -- a GL device survives creating a WebGPU device
     add_files("test_layer_attachments_xbackend.cpp") -- one array layer or cube face as render target and copy end
     add_files("test_texture_copy_regions_xbackend.cpp") -- CmdCopyTexture follows its region on every backend
     add_files("test_compressed_formats_xbackend.cpp") -- sRGB/signed BC, ETC2 and ASTC formats
@@ -56,6 +57,7 @@ target("vri-tests")
     add_files("test_mipmap_xbackend.cpp")     -- per-mip upload + mip-range view sampling
     add_files("test_compute_xbackend.cpp")    -- compute pipeline + dispatch + storage buffer
     add_files("test_async_compute_xbackend.cpp") -- compute queue + cross-queue timeline-fence sync
+    add_files("test_async_compute_queue_xbackend.cpp") -- hasAsyncComputeQueue matches the native queues
     add_files("test_geometry_xbackend.cpp")   -- legacy geometry shader (gated where absent)
     add_files("test_tessellation_xbackend.cpp") -- legacy tessellation hull/domain (gated where absent)
     add_files("test_coordsys_xbackend.cpp")   -- Y-up coordinate parity across backends

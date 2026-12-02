@@ -36,6 +36,11 @@ namespace vri::core
         {
             DeviceVal* dev;
             VriQueue*  real;
+            // QueueSubmit's arrays of real handles, refilled on each submit so a steady frame allocates nothing;
+            // a queue is externally synchronized, so one set is enough.
+            std::vector<VriCommandBuffer*>  submitCommands;
+            std::vector<VriFenceSubmitDesc> submitWaits;
+            std::vector<VriFenceSubmitDesc> submitSignals;
         };
         struct AllocatorVal
         {
@@ -643,16 +648,19 @@ namespace vri::core
                 if (FV(submit->signalFences[i].fence)->dev != d)
                     return VriResult_InvalidArgument;
 
-            std::vector<VriCommandBuffer*> commands(submit->commandBufferNum);
+            std::vector<VriCommandBuffer*>& commands = q->submitCommands;
+            commands.resize(submit->commandBufferNum);
             for (uint32_t i = 0; i < submit->commandBufferNum; ++i)
                 commands[i] = CV(submit->commandBuffers[i])->real;
-            std::vector<VriFenceSubmitDesc> waits(submit->waitFenceNum);
+            std::vector<VriFenceSubmitDesc>& waits = q->submitWaits;
+            waits.resize(submit->waitFenceNum);
             for (uint32_t i = 0; i < submit->waitFenceNum; ++i)
             {
                 waits[i]       = submit->waitFences[i];
                 waits[i].fence = FV(submit->waitFences[i].fence)->real;
             }
-            std::vector<VriFenceSubmitDesc> signals(submit->signalFenceNum);
+            std::vector<VriFenceSubmitDesc>& signals = q->submitSignals;
+            signals.resize(submit->signalFenceNum);
             for (uint32_t i = 0; i < submit->signalFenceNum; ++i)
             {
                 signals[i]       = submit->signalFences[i];
