@@ -23,15 +23,25 @@ namespace vri::wgpu
         std::atomic<bool>                            done {false};
     };
 
+    // Completion records a queue makes when it is created, and the signal fences each holds, so that ordinary use
+    // allocates nothing once warmed up. More signaling submissions in flight at once, or more signal fences in one
+    // submission, grow the pool or the records once.
+    constexpr size_t   kReservedCompletions = 8;
+    constexpr uint32_t kReservedSignals     = 4;
+
     struct QueueWGPU
     {
         DeviceWGPU* device;
         WGPUQueue   queue;
         std::mutex  completionMutex;
         // Records of signaling submissions in submission order, and drained records kept for reuse: a steady frame
-        // takes its record from spareCompletions instead of allocating one.
+        // takes its record from spareCompletions instead of allocating one. A record is drained only once its
+        // callback has run, which depends on how fast the GPU finishes, so how many are in flight at once varies.
         std::vector<std::unique_ptr<SubmissionCompletionWGPU>> completions;
         std::vector<std::unique_ptr<SubmissionCompletionWGPU>> spareCompletions;
+        // The most signal fences one submission has carried. Every record taken is reserved to it, so a record that
+        // has held fewer fences does not grow when drained records come back in another order.
+        uint32_t signalCapacity = kReservedSignals;
         // QueueSubmit's command-buffer array, refilled on each submit; a queue is externally synchronized.
         std::vector<WGPUCommandBuffer> submitCommands;
     };

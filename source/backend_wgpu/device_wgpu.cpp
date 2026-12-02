@@ -265,6 +265,14 @@ namespace vri::wgpu
         self->m_queue           = wgpuDeviceGetQueue(device);
         self->m_queueObj.device = self;
         self->m_queueObj.queue  = self->m_queue;
+        self->m_queueObj.completions.reserve(kReservedCompletions);
+        self->m_queueObj.spareCompletions.reserve(kReservedCompletions);
+        for (size_t i = 0; i < kReservedCompletions; ++i)
+        {
+            auto record = std::make_unique<SubmissionCompletionWGPU>();
+            record->signals.reserve(kReservedSignals);
+            self->m_queueObj.spareCompletions.push_back(std::move(record));
+        }
 
         self->FillDeviceDesc();
         self->m_desc.coordinates = self->m_coordinates;
