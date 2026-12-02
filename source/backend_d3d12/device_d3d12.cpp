@@ -521,6 +521,9 @@ namespace vri::d3d12
 
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // Each queue type is its own command queue on its own engine (DIRECT, COMPUTE, COPY).
+        m_desc.hasAsyncComputeQueue = VRI_TRUE;
+
         m_desc.hasTessellation   = VRI_TRUE;
         m_desc.hasGeometryShader = VRI_TRUE;
         m_desc.hasComputeShader  = VRI_TRUE;

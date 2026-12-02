@@ -661,6 +661,8 @@ namespace vri::gl
         m_desc.viewportMaxNum   = 1;
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // One context runs every queue type's work in order.
+        m_desc.hasAsyncComputeQueue = VRI_FALSE;
         // Compute needs desktop GL 4.3+ or GLES 3.1+. WebGL2 (== ES 3.0) has no
         // compute, so report it honestly (the validation layer + CreateComputePipeline
         // gate on this).

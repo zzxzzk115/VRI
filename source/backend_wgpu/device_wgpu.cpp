@@ -329,6 +329,8 @@ namespace vri::wgpu
         m_desc.viewportMaxNum = 1;
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // Every queue type is the device's one WebGPU queue.
+        m_desc.hasAsyncComputeQueue = VRI_FALSE;
         // WebGPU compute is wired (CreateComputePipeline + compute pass / CmdDispatch),
         // on both native (wgpu-native) and the browser (emdawnwebgpu).
         m_desc.hasComputeShader = VRI_TRUE;

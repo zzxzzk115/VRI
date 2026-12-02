@@ -1,7 +1,8 @@
 // A frame of the commands a renderer records every frame makes no heap allocation once warmed up, on every backend
 // that comes up: resetting the allocator, barriers, a render pass with a pipeline, a descriptor set, vertex and
 // index buffers, viewport, scissor and draws, buffer and texture copies, an upload, a readback, a compute dispatch
-// where compute exists, and the submission.
+// where compute exists, and the submission. Each backend runs once as is, and once with VRI's validation layer
+// (enableValidation), which wraps every call.
 //
 // This binary's global operator new counts the allocations made on the test's own thread while a frame is recorded
 // and submitted. It counts what VRI's C++ code allocates; drivers and the Rust wgpu-native allocate through their
@@ -173,19 +174,21 @@ namespace
         c.CmdBarrier(cmd, &g);
     }
 
-    void Check(VriGraphicsAPI api, const char* name, const Shaders& shaders)
+    void Check(VriGraphicsAPI api, const char* name, const Shaders& shaders, bool validation)
     {
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
         dc.graphicsAPI            = api;
         dc.bestEffort             = VRI_TRUE;
+        dc.enableValidation       = validation ? VRI_TRUE : VRI_FALSE;
         VriDevice* dev            = nullptr;
         if (vriCreateDevice(&dc, &dev) != VriResult_Success)
         {
             MESSAGE("[" << std::string(name) << "] unavailable - skipped");
             return;
         }
-        INFO(std::string(name));
+        const std::string label = std::string(name) + (validation ? " with VRI validation" : "");
+        INFO(label);
         VriCoreInterface c {};
         REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
         VriQueue* queue = nullptr;
@@ -552,8 +555,12 @@ TEST_CASE("Steady-state frames make no heap allocation in VRI")
                         sizeof(g_triangleTexDxbcPS),
                         g_computeFillDxbcCS,
                         sizeof(g_computeFillDxbcCS)};
-    Check(VriGraphicsAPI_Vulkan, "Vulkan", spirv);
-    Check(VriGraphicsAPI_D3D12, "D3D12", dxbc);
-    Check(VriGraphicsAPI_OpenGL, "OpenGL", spirv);
-    Check(VriGraphicsAPI_WebGPU, "WebGPU", wgsl);
+    // Once without validation, and once with VRI's validation layer, which wraps every call.
+    for (const bool validation : {false, true})
+    {
+        Check(VriGraphicsAPI_Vulkan, "Vulkan", spirv, validation);
+        Check(VriGraphicsAPI_D3D12, "D3D12", dxbc, validation);
+        Check(VriGraphicsAPI_OpenGL, "OpenGL", spirv, validation);
+        Check(VriGraphicsAPI_WebGPU, "WebGPU", wgsl, validation);
+    }
 }

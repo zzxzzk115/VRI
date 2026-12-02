@@ -1143,6 +1143,10 @@ namespace vri::vk
         m_desc.storageBufferOffsetAlignment    = static_cast<uint32_t>(props.limits.minStorageBufferOffsetAlignment);
         for (int t = 0; t < VriQueueType_Count; ++t)
             m_desc.queueCount[t] = 1;
+        // Compute has a VkQueue of its own only when the graphics family has two or more queues; otherwise it
+        // shares the graphics queue (CreateLogicalDevice).
+        m_desc.hasAsyncComputeQueue =
+            m_queues[VriQueueType_Compute].queue != m_queues[VriQueueType_Graphics].queue ? VRI_TRUE : VRI_FALSE;
         m_desc.hasComputeShader = VRI_TRUE;
         VkPhysicalDeviceFeatures baseFeatures;
         m_vki.vkGetPhysicalDeviceFeatures(m_physicalDevice, &baseFeatures);

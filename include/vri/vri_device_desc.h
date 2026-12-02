@@ -170,6 +170,14 @@ typedef struct VriDeviceDesc
        once on, they validate devices that did not ask for them, and this reports that. VRI's own validation
        layer is independent of it. */
     VriBool nativeValidation;
+
+    /* VriQueueType_Compute is a native queue other than the graphics queue, so work submitted to it may
+       run at the same time as graphics work; whether it actually overlaps is up to the driver and the
+       GPU. VRI_FALSE means compute submissions go to the graphics queue (or one queue that runs everything
+       in order) and run one after another with graphics work. Cross-queue ordering is the caller's either
+       way, through timeline fences. D3D12 and Metal: VRI_TRUE. Vulkan: VRI_TRUE when the graphics queue
+       family has two or more queues. GL and WebGPU: VRI_FALSE. queueCount is unrelated. */
+    VriBool hasAsyncComputeQueue;
 } VriDeviceDesc;
 
 VRI_EXTERN_C_END
