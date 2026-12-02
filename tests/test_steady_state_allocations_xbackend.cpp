@@ -2,7 +2,8 @@
 // that comes up: resetting the allocator, barriers, a render pass with a pipeline, a descriptor set, vertex and
 // index buffers, viewport, scissor and draws, buffer and texture copies, an upload, a readback, a compute dispatch
 // where compute exists, and the submission. Each backend runs once as is, and once with VRI's validation layer
-// (enableValidation), which wraps every call.
+// (enableValidation), which wraps every call; for Vulkan that pass leaves the Khronos validation layer out (see
+// CreateDevice).
 //
 // This binary's global operator new counts the allocations made on the test's own thread while a frame is recorded
 // and submitted. It counts what VRI's C++ code allocates; drivers and the Rust wgpu-native allocate through their
@@ -103,6 +104,36 @@ namespace
 {
     constexpr uint32_t kSize = 64; // 256-byte RGBA8 rows, the copy pitch D3D12 and WebGPU require
 
+    // Creates a device. enableValidation turns on VRI's validation layer and the Khronos Vulkan validation layer
+    // together, but the Khronos layer's own allocations are not VRI's: on Linux it is a C++ shared library whose
+    // operator new resolves to the one this binary replaces, so they would be counted (on Windows the layer DLL uses
+    // its own C runtime and they are not). So for Vulkan with validation, the Vulkan loader leaves the Khronos layer
+    // out through its VK_LOADER_LAYERS_DISABLE variable, read when the instance is created (loader 1.3.234 or later),
+    // and these passes check VRI's own layer without native validation. The variable is restored afterwards.
+    VriResult CreateDevice(const VriDeviceCreationDesc& dc, VriDevice** dev)
+    {
+        if (dc.graphicsAPI != VriGraphicsAPI_Vulkan || dc.enableValidation == VRI_FALSE)
+            return vriCreateDevice(&dc, dev);
+        const char* const name     = "VK_LOADER_LAYERS_DISABLE";
+        const char*       previous = std::getenv(name);
+        const std::string saved    = previous ? previous : "";
+#if defined(_WIN32)
+        _putenv_s(name, "VK_LAYER_KHRONOS_validation");
+#else
+        setenv(name, "VK_LAYER_KHRONOS_validation", 1);
+#endif
+        const VriResult result = vriCreateDevice(&dc, dev);
+#if defined(_WIN32)
+        _putenv_s(name, saved.c_str()); // an empty value removes the variable
+#else
+        if (previous)
+            setenv(name, saved.c_str(), 1);
+        else
+            unsetenv(name);
+#endif
+        return result;
+    }
+
     struct Shaders
     {
         const void* vs;
@@ -182,7 +213,7 @@ namespace
         dc.bestEffort             = VRI_TRUE;
         dc.enableValidation       = validation ? VRI_TRUE : VRI_FALSE;
         VriDevice* dev            = nullptr;
-        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+        if (CreateDevice(dc, &dev) != VriResult_Success)
         {
             MESSAGE("[" << std::string(name) << "] unavailable - skipped");
             return;
@@ -543,7 +574,7 @@ namespace
         dc.bestEffort            = VRI_TRUE;
         dc.enableValidation      = validation ? VRI_TRUE : VRI_FALSE;
         VriDevice* dev           = nullptr;
-        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+        if (CreateDevice(dc, &dev) != VriResult_Success)
         {
             MESSAGE("[" << std::string(name) << "] unavailable - skipped");
             return;
