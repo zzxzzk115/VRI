@@ -53,4 +53,10 @@ namespace vri::vk
     // currentExtent, or the requested size clamped to the surface's limits when the surface leaves the size to the
     // swapchain.
     VkExtent2D ChooseExtent(const VkSurfaceCapabilitiesKHR& caps, uint32_t width, uint32_t height);
+
+    // What AcquireNextTexture and Present report for vkAcquireNextImageKHR and vkQueuePresentKHR. VK_SUBOPTIMAL_KHR is
+    // a success code: the image was acquired or presented, and the surface no longer matches the swapchain exactly,
+    // as on a phone held sideways under the identity transform the swapchain declares. Only VK_ERROR_OUT_OF_DATE_KHR
+    // needs a Resize.
+    VriResult SwapchainResult(VkResult result);
 } // namespace vri::vk
