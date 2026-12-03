@@ -447,13 +447,15 @@
 #else
             const PipelineLayoutGL*        layout = reinterpret_cast<const PipelineLayoutGL*>(desc->pipelineLayout);
             std::vector<CombinedSamplerGL> combined; // sampled textures used by the compute kernel
+            std::vector<PushMemberGL>      pushMembers;
             std::string                    glsl = SpirvToGlsl(d,
                                            layout,
                                            desc->shader.bytecode,
                                            desc->shader.bytecodeSize,
                                            desc->shader.entryPointName,
                                            spv::ExecutionModelGLCompute,
-                                           &combined);
+                                           &combined,
+                                           &pushMembers);
             if (glsl.empty())
                 return VriResult_Failure;
             std::vector<GlslStage> glslStages {{GL_COMPUTE_SHADER, std::move(glsl)}};
@@ -484,11 +486,15 @@
                 }
                 glUseProgram(0);
             }
+            // Push constants: the same default-block uniforms as the graphics path (set in CmdSetConstants).
+            for (PushMemberGL& pm : pushMembers)
+                pm.location = glGetUniformLocation(program, pm.name.c_str());
             PipelineGL* p       = new PipelineGL {};
             p->device           = d;
             p->program          = program;
             p->isCompute        = true;
             p->combinedSamplers = std::move(combined);
+            p->pushMembers      = std::move(pushMembers);
             *out                = ToHandle(p);
             return VriResult_Success;
 #endif // !VRI_GL_ES_HEADERS

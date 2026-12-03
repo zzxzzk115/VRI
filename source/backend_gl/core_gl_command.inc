@@ -368,13 +368,21 @@ void VRI_CALL CmdSetDescriptorSet(VriCommandBuffer* cmd, uint32_t setIndex, cons
         }
 }
 // Push constants are emulated as default-block uniforms (SPIRV-Cross flattens the
-// push_constant block). Set each member by location on the bound program; CmdSetPipeline
-// already glUseProgram'd it, and the example records CmdSetConstants after it.
+// push_constant block) of a graphics or compute program. Set each member by location on the
+// bound program; CmdSetPipeline already glUseProgram'd it. Uniforms are program state, so the
+// values need a bound pipeline. A member without a location was removed by the linker as unused,
+// and a program without a push block has no members: neither has anything to set.
 void VRI_CALL CmdSetConstants(VriCommandBuffer* cmd, uint32_t, const void* data, uint32_t size)
 {
     CommandBufferGL* c = CB(cmd);
-    if (!c->boundPipeline || !data)
+    if (!data)
         return;
+    if (!c->boundPipeline)
+    {
+        c->device->ReportError("CmdSetConstants: no pipeline is bound; OpenGL sets push constants on the bound "
+                               "pipeline's program, so bind the pipeline first"); // explicit, never silent
+        return;
+    }
     const uint8_t* bytes = static_cast<const uint8_t*>(data);
     for (const PushMemberGL& pm : c->boundPipeline->pushMembers)
     {
@@ -747,9 +755,11 @@ void VRI_CALL CmdDispatch(VriCommandBuffer*, const VriDispatchDesc* d)
 #else
     glDispatchCompute(d->x, d->y, d->z);
     // Make SSBO writes visible to the subsequent copy/readback (single context,
-    // but the GPU pipeline still needs an explicit memory barrier).
+    // but the GPU pipeline still needs an explicit memory barrier). CmdBarrier is a no-op
+    // on GL, so this barrier also covers arguments the shader wrote for a later
+    // Draw*Indirect or DispatchComputeIndirect: COMMAND_BARRIER_BIT (GL 4.6 core 7.13.2).
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
-                    GL_TEXTURE_FETCH_BARRIER_BIT);
+                    GL_TEXTURE_FETCH_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
 #endif
 }
 void VRI_CALL CmdDispatchIndirect(VriCommandBuffer* cmd, VriBuffer* buffer, uint64_t offset)
@@ -761,7 +771,7 @@ void VRI_CALL CmdDispatchIndirect(VriCommandBuffer* cmd, VriBuffer* buffer, uint
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, Buf(buffer)->id);
     glDispatchComputeIndirect(static_cast<GLintptr>(offset));
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
-                    GL_TEXTURE_FETCH_BARRIER_BIT);
+                    GL_TEXTURE_FETCH_BARRIER_BIT | GL_COMMAND_BARRIER_BIT);
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
 #else
     (void)buffer;
