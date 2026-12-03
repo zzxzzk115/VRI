@@ -1,13 +1,18 @@
-// Compute push constants on every backend with compute. Two cases:
+// Compute push constants on every backend with compute. Three cases:
 //   - direct: a compute shader writes out[i] = i + base, with base in a push constant.
 //   - indirect: a first compute shader writes the dispatch arguments {groupCountX, 1, 1},
 //     with groupCountX in its push constant; the fill shader then runs through
 //     CmdDispatchIndirect on those arguments and covers groupCountX * 64 elements.
+//   - partial: the push block {uint2 baseScale; uint bias} is set whole, then only its first
+//     4 bytes. baseScale.x takes the new value; baseScale.y and bias keep theirs. The 4-byte
+//     update ends inside baseScale, so a backend that uploads that member straight from the
+//     caller's data reads past the 4 bytes it was given.
 // The OpenGL backend once collected push-constant members only for graphics pipelines, so
 // CmdSetConstants did nothing on a compute pipeline: base read 0 and the indirect dispatch
 // ran zero groups. The indirect case also needs GL's dispatch barrier to make the
 // shader-written arguments visible to the indirect command (GL_COMMAND_BARRIER_BIT); a
-// driver that already orders the two passes may not show that omission.
+// driver that already orders the two passes may not show that omission. Two more cases, on
+// OpenGL only, check the errors CmdSetConstants reports.
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
@@ -19,6 +24,9 @@
 #include "shaders/tests/compute_dispatch_args_spv.h"  // g_computeDispatchArgsSpv    (Vulkan / OpenGL / Metal)
 #include "shaders/tests/compute_dispatch_args_wgsl.h" // g_computeDispatchArgsWgsl   (WebGPU)
 #include "shaders/tests/compute_push_dxbc.h"          // g_computePushDxbcCS         (Direct3D 12)
+#include "shaders/tests/compute_push_partial_dxbc.h"  // g_computePushPartialDxbcCS  (Direct3D 12)
+#include "shaders/tests/compute_push_partial_spv.h"   // g_computePushPartialSpv     (Vulkan / OpenGL / Metal)
+#include "shaders/tests/compute_push_partial_wgsl.h"  // g_computePushPartialWgsl    (WebGPU)
 #include "shaders/tests/compute_push_spv.h"           // g_computePushSpv            (Vulkan / OpenGL / Metal)
 #include "shaders/tests/compute_push_wgsl.h"          // g_computePushWgsl           (WebGPU)
 
@@ -27,6 +35,17 @@ namespace
     constexpr uint32_t kGroupSize  = 64;
     constexpr uint32_t kGroupCount = 4; // indirect case: written by the arguments shader
     constexpr uint32_t kBase       = 1000;
+    // Partial case: the whole block {baseScale = {1000, 2}, bias = 30}, then {5000} in the first 4 bytes.
+    // The update reads from kPartialUpdate; its later values are what an over-read would upload.
+    constexpr uint32_t kPartialFull[3]   = {1000, 2, 30};
+    constexpr uint32_t kPartialUpdate[3] = {5000, 7, 9};
+
+    enum class Case
+    {
+        Direct,
+        Indirect,
+        Partial,
+    };
 
     struct Backend
     {
@@ -35,6 +54,8 @@ namespace
         size_t         fillSize;
         const void*    args;
         size_t         argsSize;
+        const void*    partial;
+        size_t         partialSize;
         const char*    name;
     };
 
@@ -42,9 +63,23 @@ namespace
     {
         bool        ran        = false; // device created
         bool        hasCompute = false;
-        bool        ok         = false; // every element read back as i + kBase
+        bool        ok         = false; // every element read back as expected
+        int         errors     = 0;     // Error-severity messages from the device
         std::string firstMismatch;
     };
+
+    void VRI_CALL CountErrors(void* userArg, VriMessageSeverity severity, const char* /*message*/)
+    {
+        if (severity == VriMessageSeverity_Error)
+            ++*static_cast<int*>(userArg);
+    }
+
+    uint32_t Expected(Case kind, uint32_t i)
+    {
+        if (kind == Case::Partial)
+            return i * kPartialFull[1] + kPartialUpdate[0] + kPartialFull[2];
+        return i + kBase;
+    }
 
     VriBuffer* MakeBuffer(const VriCoreInterface& c,
                           VriDevice*              dev,
@@ -96,14 +131,19 @@ namespace
         c.CmdBarrier(cmd, &g);
     }
 
-    Probe Run(const Backend& b, bool indirect)
+    Probe Run(const Backend& b, Case kind)
     {
-        Probe                 p;
+        Probe                p;
+        const bool           indirect = kind == Case::Indirect;
+        VriCallbackInterface cb {};
+        cb.userArg                = &p.errors;
+        cb.MessageCallback        = CountErrors;
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
         dc.graphicsAPI            = b.api;
         dc.enableValidation       = VRI_TRUE;
         dc.bestEffort             = VRI_TRUE;
+        dc.callbackInterface      = &cb;
         VriDevice* dev            = nullptr;
         if (vriCreateDevice(&dc, &dev) != VriResult_Success)
             return p;
@@ -133,7 +173,7 @@ namespace
                                    VriBufferUsage_StorageBuffer | VriBufferUsage_IndirectBuffer,
                                    VriMemoryLocation_Device);
 
-        // One layout for both shaders: set 0 binding 0 = storage buffer, plus one uint push constant.
+        // One layout for the case's shaders: set 0 binding 0 = storage buffer, plus the push block.
         VriDescriptorRangeDesc range {};
         range.baseRegister   = 0;
         range.descriptorNum  = 1;
@@ -145,7 +185,7 @@ namespace
         setDesc.rangeNum      = 1;
         VriPushConstantDesc pcd {};
         pcd.baseRegister = 0;
-        pcd.size         = sizeof(uint32_t);
+        pcd.size         = kind == Case::Partial ? sizeof(kPartialFull) : sizeof(uint32_t);
         pcd.shaderStages = VriShaderStage_Compute;
         VriPipelineLayoutDesc ld {};
         ld.descriptorSets         = &setDesc;
@@ -156,7 +196,8 @@ namespace
         VriPipelineLayout* layout = nullptr;
         REQUIRE(c.CreatePipelineLayout(dev, &ld, &layout) == VriResult_Success);
 
-        VriPipeline* fill = MakePipeline(c, dev, layout, b.fill, b.fillSize);
+        VriPipeline* fill = kind == Case::Partial ? MakePipeline(c, dev, layout, b.partial, b.partialSize) :
+                                                    MakePipeline(c, dev, layout, b.fill, b.fillSize);
         VriPipeline* args = indirect ? MakePipeline(c, dev, layout, b.args, b.argsSize) : nullptr;
 
         VriDescriptorPoolDesc pdsc {};
@@ -211,8 +252,16 @@ namespace
         c.CmdSetPipeline(cmd, fill);
         c.CmdSetPipelineLayout(cmd, layout);
         c.CmdSetDescriptorSet(cmd, 0, storageSet);
-        const uint32_t base = kBase;
-        c.CmdSetConstants(cmd, 0, &base, sizeof(base));
+        if (kind == Case::Partial)
+        {
+            c.CmdSetConstants(cmd, 0, kPartialFull, sizeof(kPartialFull));
+            c.CmdSetConstants(cmd, 0, kPartialUpdate, sizeof(uint32_t));
+        }
+        else
+        {
+            const uint32_t base = kBase;
+            c.CmdSetConstants(cmd, 0, &base, sizeof(base));
+        }
         if (indirect)
         {
             c.CmdDispatchIndirect(cmd, arguments, 0);
@@ -246,11 +295,11 @@ namespace
         REQUIRE(values != nullptr);
         p.ok = true;
         for (uint32_t i = 0; i < count; ++i)
-            if (values[i] != i + kBase)
+            if (values[i] != Expected(kind, i))
             {
                 p.ok            = false;
                 p.firstMismatch = "out[" + std::to_string(i) + "] = " + std::to_string(values[i]) + ", expected " +
-                                  std::to_string(i + kBase);
+                                  std::to_string(Expected(kind, i));
                 break;
             }
         c.UnmapBuffer(readback);
@@ -274,7 +323,7 @@ namespace
         return p;
     }
 
-    void RunAll(bool indirect)
+    void RunAll(Case kind)
     {
         const Backend backends[] = {
             {VriGraphicsAPI_Vulkan,
@@ -282,35 +331,45 @@ namespace
              sizeof(g_computePushSpv),
              g_computeDispatchArgsSpv,
              sizeof(g_computeDispatchArgsSpv),
+             g_computePushPartialSpv,
+             sizeof(g_computePushPartialSpv),
              "Vulkan"},
             {VriGraphicsAPI_D3D12,
              g_computePushDxbcCS,
              sizeof(g_computePushDxbcCS),
              g_computeDispatchArgsDxbcCS,
              sizeof(g_computeDispatchArgsDxbcCS),
+             g_computePushPartialDxbcCS,
+             sizeof(g_computePushPartialDxbcCS),
              "D3D12"},
             {VriGraphicsAPI_Metal,
              g_computePushSpv,
              sizeof(g_computePushSpv),
              g_computeDispatchArgsSpv,
              sizeof(g_computeDispatchArgsSpv),
+             g_computePushPartialSpv,
+             sizeof(g_computePushPartialSpv),
              "Metal"},
             {VriGraphicsAPI_WebGPU,
              g_computePushWgsl,
              sizeof(g_computePushWgsl),
              g_computeDispatchArgsWgsl,
              sizeof(g_computeDispatchArgsWgsl),
+             g_computePushPartialWgsl,
+             sizeof(g_computePushPartialWgsl),
              "WebGPU"},
             {VriGraphicsAPI_OpenGL,
              g_computePushSpv,
              sizeof(g_computePushSpv),
              g_computeDispatchArgsSpv,
              sizeof(g_computeDispatchArgsSpv),
+             g_computePushPartialSpv,
+             sizeof(g_computePushPartialSpv),
              "OpenGL"},
         };
         for (const Backend& b : backends)
         {
-            const Probe p      = Run(b, indirect);
+            const Probe p      = Run(b, kind);
             std::string result = "ok";
             if (!p.ran)
                 result = "unavailable - skipped";
@@ -318,15 +377,117 @@ namespace
                 result = "no compute - skipped";
             else if (!p.ok)
                 result = p.firstMismatch;
-            const std::string label =
-                std::string(b.name) + (indirect ? " indirect dispatch: " : " direct dispatch: ") + result;
+            std::string caseName = " direct dispatch: ";
+            if (kind == Case::Indirect)
+                caseName = " indirect dispatch: ";
+            else if (kind == Case::Partial)
+                caseName = " partial update: ";
+            const std::string label = std::string(b.name) + caseName + result;
             MESSAGE(label);
             if (p.ran && p.hasCompute)
+            {
                 CHECK(p.ok);
+                CHECK(p.errors == 0);
+            }
         }
     }
 } // namespace
 
-TEST_CASE("compute push constants: a compute shader reads its push constant (out[i] = i + base)") { RunAll(false); }
+TEST_CASE("compute push constants: a compute shader reads its push constant (out[i] = i + base)")
+{
+    RunAll(Case::Direct);
+}
 
-TEST_CASE("compute push constants: shader-written arguments drive an indirect dispatch") { RunAll(true); }
+TEST_CASE("compute push constants: shader-written arguments drive an indirect dispatch") { RunAll(Case::Indirect); }
+
+TEST_CASE("compute push constants: a partial update keeps the bytes it does not cover") { RunAll(Case::Partial); }
+
+// OpenGL reports the push constants it cannot set:
+//   - before any pipeline in a recording. GL sets push constants on the bound pipeline's program, and a
+//     command buffer starts each recording with nothing bound: the pipeline from its previous
+//     recording, here destroyed in between, must neither receive the values nor hide the missing bind.
+//   - more bytes than the pipeline layout declares for push constants.
+TEST_CASE("compute push constants: OpenGL reports push constants it cannot set")
+{
+    int                  errors = 0;
+    VriCallbackInterface cb {};
+    cb.userArg                = &errors;
+    cb.MessageCallback        = CountErrors;
+    VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
+    dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
+    dc.graphicsAPI            = VriGraphicsAPI_OpenGL;
+    dc.enableValidation       = VRI_TRUE;
+    dc.bestEffort             = VRI_TRUE;
+    dc.callbackInterface      = &cb;
+    VriDevice* dev            = nullptr;
+    if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+    {
+        MESSAGE("OpenGL unavailable - skipped");
+        return;
+    }
+    VriCoreInterface c {};
+    REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+    if (c.GetDeviceDesc(dev)->hasComputeShader == VRI_FALSE)
+    {
+        MESSAGE("OpenGL has no compute - skipped");
+        vriDestroyDevice(dev);
+        return;
+    }
+
+    VriDescriptorRangeDesc range {};
+    range.descriptorNum  = 1;
+    range.descriptorType = VriDescriptorType_StorageBuffer;
+    range.shaderStages   = VriShaderStage_Compute;
+    VriDescriptorSetDesc setDesc {};
+    setDesc.ranges   = &range;
+    setDesc.rangeNum = 1;
+    VriPushConstantDesc pcd {};
+    pcd.size         = sizeof(uint32_t);
+    pcd.shaderStages = VriShaderStage_Compute;
+    VriPipelineLayoutDesc ld {};
+    ld.descriptorSets         = &setDesc;
+    ld.descriptorSetNum       = 1;
+    ld.pushConstants          = &pcd;
+    ld.pushConstantNum        = 1;
+    ld.shaderStages           = VriShaderStage_Compute;
+    VriPipelineLayout* layout = nullptr;
+    REQUIRE(c.CreatePipelineLayout(dev, &ld, &layout) == VriResult_Success);
+    VriPipeline* pipeline = MakePipeline(c, dev, layout, g_computePushSpv, sizeof(g_computePushSpv));
+
+    VriCommandAllocator* alloc = nullptr;
+    REQUIRE(c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) == VriResult_Success);
+    VriCommandBuffer* cmd = nullptr;
+    REQUIRE(c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success);
+    const uint32_t base = kBase;
+
+    REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+    c.CmdSetPipeline(cmd, pipeline);
+    c.CmdSetPipelineLayout(cmd, layout);
+    c.CmdSetConstants(cmd, 0, &base, sizeof(base));
+    REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+    CHECK(errors == 0);
+    c.DeviceWaitIdle(dev);
+    c.DestroyPipeline(pipeline);
+
+    REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+    c.CmdSetPipelineLayout(cmd, layout);
+    c.CmdSetConstants(cmd, 0, &base, sizeof(base));
+    REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+    CHECK(errors == 1);
+
+    // The layout declares 4 bytes; 8 is refused.
+    pipeline                   = MakePipeline(c, dev, layout, g_computePushSpv, sizeof(g_computePushSpv));
+    const uint32_t tooLarge[2] = {kBase, kBase};
+    REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+    c.CmdSetPipeline(cmd, pipeline);
+    c.CmdSetPipelineLayout(cmd, layout);
+    c.CmdSetConstants(cmd, 0, tooLarge, sizeof(tooLarge));
+    REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+    CHECK(errors == 2);
+
+    c.DeviceWaitIdle(dev);
+    c.DestroyPipeline(pipeline);
+    c.DestroyCommandAllocator(alloc);
+    c.DestroyPipelineLayout(layout);
+    vriDestroyDevice(dev);
+}

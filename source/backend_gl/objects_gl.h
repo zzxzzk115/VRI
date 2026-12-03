@@ -61,6 +61,9 @@ namespace vri::gl
         // render-area clears restore, kept here so the GL state is never read back.
         bool  scissorSet     = false;
         GLint scissorRect[4] = {};
+        // The push-constant bytes set so far. CmdSetConstants copies [0, size) in and uploads each member
+        // from here, so a partial update leaves the rest of a member as last set. Grows only.
+        std::vector<uint8_t> pushData;
     };
 
     struct BufferGL
@@ -145,6 +148,10 @@ namespace vri::gl
         uint32_t    count;             // array length (1 if not an array)
         bool        transpose = false; // matrices only: GL_TRUE for column-major (Slang default)
         int         location  = -1;    // glGetUniformLocation after link
+
+        // Bytes the glUniform* call for this member reads: matrices are NxN floats, other members
+        // tightly packed 4-byte components.
+        uint32_t Bytes() const { return 4u * count * (columns > 1 ? columns * columns : vecsize); }
     };
 
     struct PipelineLayoutGL
@@ -155,6 +162,9 @@ namespace vri::gl
         // Stable hash of the binding layout, folded into the pipeline-cache key (the layout drives
         // SPIRV-Cross's binding remap, so it changes the linked program / its binary).
         uint64_t hash = 0;
+        // Bytes of the first push-constant range (0 without one). GL has one push block per program,
+        // which CmdSetConstants fills from offset 0 whatever the range index.
+        uint32_t pushSize = 0;
 
         const LayoutBindingGL* Find(uint32_t set, uint32_t binding) const
         {
@@ -284,7 +294,9 @@ namespace vri::gl
         } stencilFront, stencilBack;
         std::vector<CombinedSamplerGL> combinedSamplers;
         std::vector<VertexAttribGL>    vertexAttribs;
-        std::vector<PushMemberGL>      pushMembers; // emulated push constants (set via glUniform)
+        std::vector<PushMemberGL>      pushMembers;   // emulated push constants (set via glUniform)
+        uint32_t                       pushSize  = 0; // the layout's push-constant size (bytes)
+        uint32_t                       pushBytes = 0; // the larger of pushSize and the end of the last member
     };
 
     struct FenceGL

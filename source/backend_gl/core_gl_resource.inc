@@ -119,10 +119,23 @@ VriResult VRI_CALL CreateCommandBuffer(VriCommandAllocator* allocator, VriComman
     *out = ToHandle(new CommandBufferGL {reinterpret_cast<CommandAllocatorGL*>(allocator)->device, 0, GL_TRIANGLES});
     return VriResult_Success;
 }
+// A command buffer starts with nothing bound, as on Vulkan: bindings from its previous recording would
+// point at pipelines or buffers that may since have been destroyed. Vertex-buffer slots are kept and
+// marked unbound (id 0) rather than erased, so rebinding them every frame does not allocate map nodes.
 VriResult VRI_CALL BeginCommandBuffer(VriCommandBuffer* cmd)
 {
-    CB(cmd)->fbo        = 0;
-    CB(cmd)->scissorSet = false;
+    CommandBufferGL* c = CB(cmd);
+    c->fbo             = 0;
+    c->topology        = GL_TRIANGLES;
+    c->boundLayout     = nullptr;
+    c->boundPipeline   = nullptr;
+    for (auto& slot : c->vertexBuffers)
+        slot.second = VertexBufferBindingGL {};
+    c->indexBuffer = 0;
+    c->indexOffset = 0;
+    c->indexType   = GL_UNSIGNED_INT;
+    c->pendingResolves.clear();
+    c->scissorSet = false;
     return VriResult_Success;
 }
 VriResult VRI_CALL EndCommandBuffer(VriCommandBuffer*) { return VriResult_Success; }

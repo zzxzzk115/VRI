@@ -65,6 +65,9 @@ namespace vri::wgpu
         std::vector<WGPUBuffer> tempUploads;
         // CmdBeginRendering's color attachments, refilled on each pass so a steady frame allocates nothing.
         std::vector<WGPURenderPassColorAttachment> colorAttachments;
+        // The push-constant bytes set so far. CmdSetConstants copies [0, size) in and writes the whole block,
+        // so a partial update leaves the rest as last set. Grows only.
+        std::vector<uint8_t> pushData;
     };
 
 #if defined(__EMSCRIPTEN__)
