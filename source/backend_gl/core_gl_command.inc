@@ -368,15 +368,41 @@ void VRI_CALL CmdSetDescriptorSet(VriCommandBuffer* cmd, uint32_t setIndex, cons
         }
 }
 // Push constants are emulated as default-block uniforms (SPIRV-Cross flattens the
-// push_constant block). Set each member by location on the bound program; CmdSetPipeline
-// already glUseProgram'd it, and the example records CmdSetConstants after it.
+// push_constant block) of a graphics or compute program. Set each member by location on the
+// bound program; CmdSetPipeline already glUseProgram'd it. Uniforms are program state, so the
+// values need a bound pipeline. A member without a location was removed by the linker as unused,
+// and a program without a push block has no members: neither has anything to set.
+//
+// As on Vulkan, a call may set only the first `size` bytes and leave the rest as last set. The
+// bytes go into the command buffer's copy of the push data, and each member they reach is uploaded
+// whole from that copy, so a member that ends past `size` keeps its remaining bytes instead of
+// reading past `data`. The copy is not cleared between recordings: Vulkan leaves push constants
+// undefined until set, so nothing may rely on them.
 void VRI_CALL CmdSetConstants(VriCommandBuffer* cmd, uint32_t, const void* data, uint32_t size)
 {
     CommandBufferGL* c = CB(cmd);
-    if (!c->boundPipeline || !data)
+    if (!data)
         return;
-    const uint8_t* bytes = static_cast<const uint8_t*>(data);
-    for (const PushMemberGL& pm : c->boundPipeline->pushMembers)
+    const PipelineGL* pipeline = c->boundPipeline;
+    if (!pipeline)
+    {
+        c->device->ReportError("CmdSetConstants: no pipeline is bound; OpenGL sets push constants on the bound "
+                               "pipeline's program, so bind the pipeline first"); // explicit, never silent
+        return;
+    }
+    if (size > pipeline->pushSize)
+    {
+        const std::string message = "CmdSetConstants: " + std::to_string(size) +
+                                    " bytes exceed the pipeline layout's push-constant size of " +
+                                    std::to_string(pipeline->pushSize) + " bytes";
+        c->device->ReportError(message.c_str());
+        return;
+    }
+    if (c->pushData.size() < pipeline->pushBytes)
+        c->pushData.resize(pipeline->pushBytes);
+    std::memcpy(c->pushData.data(), data, size);
+    const uint8_t* bytes = c->pushData.data();
+    for (const PushMemberGL& pm : pipeline->pushMembers)
     {
         if (pm.location < 0 || pm.offset >= size)
             continue;
@@ -449,6 +475,14 @@ void VRI_CALL CmdSetIndexBuffer(VriCommandBuffer* cmd, VriBuffer* buffer, uint64
 // separate attribute format). Disables any attribs the previous draw enabled.
 // baseVertex != 0 is only passed on the WebGL2/GLES tier (no glDrawElementsBaseVertex):
 // there it's emulated by shifting the per-vertex attribute pointers by baseVertex*stride.
+// The vertex buffer bound to a slot in this recording, or null (BeginCommandBuffer leaves slots at id 0).
+const VertexBufferBindingGL* FindVertexBuffer(const CommandBufferGL* c, uint32_t slot)
+{
+    auto it = c->vertexBuffers.find(slot);
+    if (it == c->vertexBuffers.end() || it->second.id == 0)
+        return nullptr;
+    return &it->second;
+}
 void SetupVertexAttribs(CommandBufferGL* c, int32_t baseVertex = 0)
 {
     // Separate-format path (GL 4.3+): bind the pipeline's pre-baked VAO and
@@ -462,14 +496,14 @@ void SetupVertexAttribs(CommandBufferGL* c, int32_t baseVertex = 0)
         glBindVertexArray(p->formatVao);
         for (const VboBindingGL& vb : p->vboBindings)
         {
-            auto it = c->vertexBuffers.find(vb.slot);
-            if (it == c->vertexBuffers.end())
+            const VertexBufferBindingGL* bound = FindVertexBuffer(c, vb.slot);
+            if (!bound)
                 continue;
             if (dsa)
                 glVertexArrayVertexBuffer(
-                    p->formatVao, vb.slot, it->second.id, static_cast<GLintptr>(it->second.offset), vb.stride);
+                    p->formatVao, vb.slot, bound->id, static_cast<GLintptr>(bound->offset), vb.stride);
             else
-                glBindVertexBuffer(vb.slot, it->second.id, static_cast<GLintptr>(it->second.offset), vb.stride);
+                glBindVertexBuffer(vb.slot, bound->id, static_cast<GLintptr>(bound->offset), vb.stride);
         }
         return;
     }
@@ -482,10 +516,10 @@ void SetupVertexAttribs(CommandBufferGL* c, int32_t baseVertex = 0)
     if (c->boundPipeline)
         for (const VertexAttribGL& a : c->boundPipeline->vertexAttribs)
         {
-            auto it = c->vertexBuffers.find(a.bindingSlot);
-            if (it == c->vertexBuffers.end())
+            const VertexBufferBindingGL* bound = FindVertexBuffer(c, a.bindingSlot);
+            if (!bound)
                 continue;
-            glBindBuffer(GL_ARRAY_BUFFER, it->second.id);
+            glBindBuffer(GL_ARRAY_BUFFER, bound->id);
             glEnableVertexAttribArray(a.location);
             // Emulated base-vertex: shift per-vertex streams (divisor == 0) by
             // baseVertex*stride; per-instance streams are indexed by instance, untouched.
@@ -493,7 +527,7 @@ void SetupVertexAttribs(CommandBufferGL* c, int32_t baseVertex = 0)
                                           static_cast<uintptr_t>(static_cast<int64_t>(baseVertex) * a.stride) :
                                           0u;
             const void*     attrOff =
-                reinterpret_cast<const void*>(static_cast<uintptr_t>(it->second.offset + a.offset) + baseOff);
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(bound->offset + a.offset) + baseOff);
             if (a.integer)
                 glVertexAttribIPointer(a.location, a.size, a.type, a.stride, attrOff);
             else
@@ -740,16 +774,25 @@ void VRI_CALL CmdDrawIndexedIndirectCount(VriCommandBuffer* cmd,
     c->device->ReportError("CmdDrawIndexedIndirectCount: unavailable on WebGL2");
 #endif
 }
+#if !defined(VRI_GL_ES_HEADERS)
+// Makes a dispatch's shader writes visible to everything recorded after it. GL needs an explicit
+// glMemoryBarrier for shader stores (GL 4.6 core 7.13.2), and CmdBarrier is a no-op here, so this
+// barrier is the only one between a dispatch and its consumers. Those can be almost any use the
+// spec lists a bit for: storage and image access, texture fetches, vertex and index fetches,
+// uniform blocks, indirect arguments, buffer and texture copies, pixel transfers, framebuffer
+// attachments and mapped reads. Listing them all is GL_ALL_BARRIER_BITS less the transform-feedback,
+// query-buffer and atomic-counter bits that VRI never uses, so the barrier uses all bits.
+// The bits beyond storage, image, fetch and buffer update rest on the spec, not on a test: a driver
+// that already orders a dispatch before later commands passes without them.
+void DispatchBarrier() { glMemoryBarrier(GL_ALL_BARRIER_BITS); }
+#endif
 void VRI_CALL CmdDispatch(VriCommandBuffer*, const VriDispatchDesc* d)
 {
 #if defined(VRI_GL_ES_HEADERS)
     (void)d; // compute is unavailable in WebGL2 (no pipeline can be created)
 #else
     glDispatchCompute(d->x, d->y, d->z);
-    // Make SSBO writes visible to the subsequent copy/readback (single context,
-    // but the GPU pipeline still needs an explicit memory barrier).
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
-                    GL_TEXTURE_FETCH_BARRIER_BIT);
+    DispatchBarrier();
 #endif
 }
 void VRI_CALL CmdDispatchIndirect(VriCommandBuffer* cmd, VriBuffer* buffer, uint64_t offset)
@@ -760,8 +803,7 @@ void VRI_CALL CmdDispatchIndirect(VriCommandBuffer* cmd, VriBuffer* buffer, uint
     // extra gate). Command layout {x, y, z} matches VK/WebGPU.
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, Buf(buffer)->id);
     glDispatchComputeIndirect(static_cast<GLintptr>(offset));
-    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT |
-                    GL_TEXTURE_FETCH_BARRIER_BIT);
+    DispatchBarrier();
     glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
 #else
     (void)buffer;

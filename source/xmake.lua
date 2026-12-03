@@ -39,9 +39,9 @@ target("vri")
     add_defines("VRI_BUILD")
 
     if is_plat("wasm") then
-        -- Emscripten 6.0.2 flipped GROWABLE_ARRAYBUFFERS to default-on under
-        -- ALLOW_MEMORY_GROWTH. Chrome rejects those resizable views in WebGPU
-        -- queue.writeBuffer, so keep the fixed-view path for browser builds.
+        -- Emscripten 6.0.2 turned GROWABLE_ARRAYBUFFERS on under ALLOW_MEMORY_GROWTH
+        -- (6.0.3 reverted the default to off). Chrome rejects those resizable views in
+        -- WebGPU queue.writeBuffer, so keep the fixed-view path for browser builds.
         add_ldflags("-sGROWABLE_ARRAYBUFFERS=0", {public = true, force = true})
     end
 

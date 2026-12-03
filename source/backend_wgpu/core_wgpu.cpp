@@ -1453,6 +1453,21 @@ namespace vri::wgpu
             if (!l->hasPush)
                 return;
             DeviceWGPU* d = c->device;
+            if (size > l->pushSize)
+            {
+                const std::string message = "CmdSetConstants: " + std::to_string(size) +
+                                            " bytes exceed the pipeline layout's push-constant size of " +
+                                            std::to_string(l->pushSize) + " bytes";
+                d->ReportError(message.c_str());
+                return;
+            }
+            // Each call binds a new ring slot, so the slot gets the whole block: [0, size) from this call and
+            // the rest as last set, which is what a partial update (size below pushSize) keeps on Vulkan.
+            // queueWriteBuffer needs a multiple of 4 bytes.
+            const uint32_t blockSize = (l->pushSize + 3u) & ~3u;
+            if (c->pushData.size() < blockSize)
+                c->pushData.resize(blockSize);
+            std::memcpy(c->pushData.data(), data, size);
             // Ring of dynamic-offset slots so per-draw push values coexist within one pass. Each
             // slot is 256-byte aligned (the dynamic-offset granularity); the cursor wraps mod the
             // slot count, which is far more than any frame's draw count, so an in-flight slot is
@@ -1478,7 +1493,7 @@ namespace vri::wgpu
                 l->pushBindGroup            = wgpuDeviceCreateBindGroup(d->Device(), &bgd);
             }
             const uint32_t offset = (l->pushCursor++ % kPushSlots) * l->pushStride;
-            wgpuQueueWriteBuffer(d->Queue(), l->pushBuffer, offset, data, (size + 3u) & ~3u);
+            wgpuQueueWriteBuffer(d->Queue(), l->pushBuffer, offset, c->pushData.data(), blockSize);
             if (c->pass)
                 wgpuRenderPassEncoderSetBindGroup(c->pass, l->pushGroup, l->pushBindGroup, 1, &offset);
             else if (c->computePass)

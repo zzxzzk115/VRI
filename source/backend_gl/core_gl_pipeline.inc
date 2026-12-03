@@ -23,6 +23,8 @@
             }
             PipelineLayoutGL* l = new PipelineLayoutGL {Dev(device), {}};
             l->setSpaces.reserve(desc->descriptorSetNum);
+            if (desc->pushConstantNum && desc->pushConstants)
+                l->pushSize = desc->pushConstants[0].size;
             // Flatten (set, binding) -> per-type GL unit. GL has independent binding
             // namespaces for uniform buffers, shader-storage buffers and texture
             // units, so each type gets its own running counter.
@@ -151,6 +153,15 @@
             }
 #endif
             return program;
+        }
+
+        // Record the sizes CmdSetConstants checks against and sizes its copy of the push data to.
+        void SetPushSizes(PipelineGL& p, const PipelineLayoutGL* layout)
+        {
+            p.pushSize  = layout ? layout->pushSize : 0u;
+            p.pushBytes = p.pushSize;
+            for (const PushMemberGL& pm : p.pushMembers)
+                p.pushBytes = (std::max)(p.pushBytes, pm.offset + pm.Bytes());
         }
 
         VriResult VRI_CALL CreateGraphicsPipeline(VriDevice*                     device,
@@ -312,6 +323,7 @@
             p->program          = program;
             p->combinedSamplers = std::move(combined);
             p->pushMembers      = std::move(pushMembers);
+            SetPushSizes(*p, layout);
             // Base-offset fallback uniforms (present only when the driver lacks
             // ARB_shader_draw_parameters; -1 means the gl_Base*ARB builtin path is used).
             p->baseVertexLoc   = glGetUniformLocation(program, "SPIRV_Cross_BaseVertex");
@@ -447,13 +459,15 @@
 #else
             const PipelineLayoutGL*        layout = reinterpret_cast<const PipelineLayoutGL*>(desc->pipelineLayout);
             std::vector<CombinedSamplerGL> combined; // sampled textures used by the compute kernel
+            std::vector<PushMemberGL>      pushMembers;
             std::string                    glsl = SpirvToGlsl(d,
                                            layout,
                                            desc->shader.bytecode,
                                            desc->shader.bytecodeSize,
                                            desc->shader.entryPointName,
                                            spv::ExecutionModelGLCompute,
-                                           &combined);
+                                           &combined,
+                                           &pushMembers);
             if (glsl.empty())
                 return VriResult_Failure;
             std::vector<GlslStage> glslStages {{GL_COMPUTE_SHADER, std::move(glsl)}};
@@ -484,11 +498,16 @@
                 }
                 glUseProgram(0);
             }
+            // Push constants: the same default-block uniforms as the graphics path (set in CmdSetConstants).
+            for (PushMemberGL& pm : pushMembers)
+                pm.location = glGetUniformLocation(program, pm.name.c_str());
             PipelineGL* p       = new PipelineGL {};
             p->device           = d;
             p->program          = program;
             p->isCompute        = true;
             p->combinedSamplers = std::move(combined);
+            p->pushMembers      = std::move(pushMembers);
+            SetPushSizes(*p, layout);
             *out                = ToHandle(p);
             return VriResult_Success;
 #endif // !VRI_GL_ES_HEADERS
