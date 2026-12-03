@@ -3,6 +3,7 @@
 //   presented with no host wait in between, under synchronization validation, which reports a present that no
 //   semaphore orders after the image's last write.
 // - A format the surface does not list is refused instead of replaced.
+// - After the window grows, an app that rebuilds only on VriResult_OutOfDate keeps presenting.
 #include "swapchain_present_once.h"
 
 #include <doctest/doctest.h>
@@ -266,6 +267,118 @@ TEST_CASE("Vulkan: a swapchain format the surface does not list is refused")
     vri::test::PresentOnce(dev, c, sw, swapChain);
     sw.DestroySwapChain(swapChain);
 
+    DestroyWindow(hwnd);
+    vriDestroyDevice(dev);
+    CHECK(messages.errors == 0);
+}
+
+// An app that rebuilds only when VRI reports VriResult_OutOfDate, as VRI's examples do, keeps presenting after its
+// window grows, and rebuilds at most once. The window only grows here, so a present that kept reporting a suboptimal
+// image as VriResult_OutOfDate would show up as more than one rebuild.
+TEST_CASE("Vulkan: after the window grows, frames keep presenting with at most one rebuild")
+{
+    Messages             messages;
+    VriCallbackInterface callbacks {};
+    VriDevice*           dev = CreateDevice(messages, callbacks, false);
+    if (!dev)
+    {
+        MESSAGE("Vulkan unavailable - skipping");
+        return;
+    }
+    VriCoreInterface      c {};
+    VriSwapChainInterface sw {};
+    REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+    REQUIRE(vriGetInterface(dev, VRI_INTERFACE_SWAPCHAIN, sizeof(sw), &sw) == VriResult_Success);
+    VriQueue* queue = nullptr;
+    REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
+    HWND hwnd = CreateHiddenWindow();
+    REQUIRE(hwnd != nullptr);
+    VriSwapChainDesc sd        = SwapChainDesc(hwnd, queue, VriFormat_BGRA8_UNORM);
+    VriSwapChain*    swapChain = nullptr;
+    REQUIRE(sw.CreateSwapChain(dev, &sd, &swapChain) == VriResult_Success);
+    vri::test::PresentOnce(dev, c, sw, swapChain);
+
+    constexpr uint32_t kGrownW = 2 * kW;
+    constexpr uint32_t kGrownH = 2 * kH;
+    REQUIRE(SetWindowPos(hwnd, nullptr, 0, 0, kGrownW, kGrownH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE));
+
+    VriCommandAllocator* alloc = nullptr;
+    REQUIRE(c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) == VriResult_Success);
+    VriCommandBuffer* cmd = nullptr;
+    REQUIRE(c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success);
+    VriFence* fence = nullptr;
+    REQUIRE(c.CreateFence(dev, 0, &fence) == VriResult_Success);
+
+    uint32_t    presented = 0;
+    uint32_t    rebuilds  = 0;
+    uint64_t    value     = 0;
+    std::string results;
+    for (uint32_t attempt = 0; attempt < 2 * kFrames && presented < kFrames; ++attempt)
+    {
+        uint32_t        index    = 0;
+        const VriResult acquired = sw.AcquireNextTexture(swapChain, nullptr, 0, &index);
+        results += "acquire " + std::to_string(static_cast<int>(acquired));
+        if (acquired == VriResult_OutOfDate)
+        {
+            results += ", resize; ";
+            REQUIRE(sw.Resize(swapChain, kGrownW, kGrownH) == VriResult_Success);
+            ++rebuilds;
+            continue;
+        }
+        REQUIRE(acquired == VriResult_Success);
+        // A Resize replaces the textures.
+        VriTexture* textures[8] = {};
+        uint32_t    count       = 8;
+        REQUIRE(sw.GetSwapChainTextures(swapChain, textures, &count) == VriResult_Success);
+        REQUIRE(index < count);
+
+        c.ResetCommandAllocator(alloc);
+        REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+        VriTextureBarrierDesc tb {};
+        tb.texture       = textures[index];
+        tb.before.layout = VriLayout_Undefined;
+        tb.after.layout  = VriLayout_Present;
+        tb.aspect        = VriImageAspect_Color;
+        VriBarrierGroupDesc g {};
+        g.textures   = &tb;
+        g.textureNum = 1;
+        c.CmdBarrier(cmd, &g);
+        REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+        VriFenceSubmitDesc signal {};
+        signal.fence = fence;
+        signal.value = ++value;
+        VriQueueSubmitDesc submit {};
+        submit.commandBuffers   = &cmd;
+        submit.commandBufferNum = 1;
+        submit.signalFences     = &signal;
+        submit.signalFenceNum   = 1;
+        REQUIRE(c.QueueSubmit(queue, &submit) == VriResult_Success);
+        const VriResult shown = sw.Present(swapChain, fence, value);
+        c.Wait(fence, value);
+        results += ", present " + std::to_string(static_cast<int>(shown));
+        if (shown == VriResult_OutOfDate)
+        {
+            results += ", resize; ";
+            REQUIRE(sw.Resize(swapChain, kGrownW, kGrownH) == VriResult_Success);
+            ++rebuilds;
+            continue;
+        }
+        results += "; ";
+        REQUIRE(shown == VriResult_Success);
+        ++presented;
+    }
+    uint32_t width  = 0;
+    uint32_t height = 0;
+    REQUIRE(sw.GetSwapChainExtent(swapChain, &width, &height) == VriResult_Success);
+    results += "extent " + std::to_string(width) + "x" + std::to_string(height);
+    MESSAGE(results);
+    CHECK(presented == kFrames);
+    CHECK(rebuilds <= 1);
+
+    REQUIRE(c.DeviceWaitIdle(dev) == VriResult_Success);
+    c.DestroyFence(fence);
+    c.DestroyCommandAllocator(alloc);
+    sw.DestroySwapChain(swapChain);
     DestroyWindow(hwnd);
     vriDestroyDevice(dev);
     CHECK(messages.errors == 0);

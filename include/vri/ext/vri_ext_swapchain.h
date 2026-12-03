@@ -131,7 +131,12 @@ typedef struct VriSwapChainInterface
     /* Acquire the next image; signals `acquireFence` to `signalValue` when ready. With the Fixed model,
        `outIndex` picks one of the GetSwapChainTextures textures. With the Replaced model, it is always 0, and
        the one texture holds the new image until the next Present. Known limitation: Vulkan instead waits
-       on the host until the image is available and never signals `acquireFence`. */
+       on the host until the image is available and never signals `acquireFence`.
+       Returns VriResult_OutOfDate, with no image acquired, when the swapchain no longer fits its surface and
+       needs a Resize: Vulkan's VK_ERROR_OUT_OF_DATE_KHR, a WebGPU surface texture whose status is not a
+       success, or a Metal layer that gives no drawable. A suboptimal image (Vulkan's VK_SUBOPTIMAL_KHR,
+       WebGPU's SuccessSuboptimal) is acquired and returns VriResult_Success. D3D12 and GL never return
+       VriResult_OutOfDate. */
     VriResult(VRI_CALL* AcquireNextTexture)(VriSwapChain* swapChain,
                                             VriFence*     acquireFence,
                                             uint64_t      signalValue,
@@ -142,7 +147,13 @@ typedef struct VriSwapChainInterface
        WebGPU ignore the fence: D3D12 presents after the work already submitted to the swapchain's queue,
        but not after work on another queue; GL and WebGPU have one queue and present after all work
        already submitted. With a NULL `waitFence`, Vulkan presents without waiting, so wait for the
-       render work on the host first. */
+       render work on the host first.
+       Returns VriResult_OutOfDate when the swapchain needs a Resize: on Vulkan for VK_ERROR_OUT_OF_DATE_KHR,
+       and on native WebGPU when wgpuSurfacePresent fails. A suboptimal present returns VriResult_Success:
+       Vulkan's VK_SUBOPTIMAL_KHR means the image was presented, as on Android held sideways, where the
+       compositor rotates the upright images. Neither call reports every window resize, and some drivers
+       report one only as suboptimal at first: call Resize when the window's framebuffer size changes, and
+       on VriResult_OutOfDate. */
     VriResult(VRI_CALL* Present)(VriSwapChain* swapChain, VriFence* waitFence, uint64_t waitValue);
     /* Rebuilds the images at the new size with the creation format. On Vulkan it returns
        VriResult_Unsupported, keeping the old images, if the surface no longer lists that format. */

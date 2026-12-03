@@ -1,4 +1,5 @@
-// Vulkan swapchain creation fields chosen from the surface's capabilities, without a device or a window.
+// Vulkan swapchain creation fields chosen from the surface's capabilities, and the results acquire and present report,
+// without a device or a window.
 #include <doctest/doctest.h>
 
 #include "backend_vk/swapchain_vk.h"
@@ -49,4 +50,14 @@ TEST_CASE("Vulkan swapchain extent follows currentExtent, else the requested siz
     e = ChooseExtent(caps, 4096, 4);
     CHECK(e.width == 1024);
     CHECK(e.height == 8);
+}
+
+TEST_CASE("Vulkan acquire and present report suboptimal as success and only out of date as OutOfDate")
+{
+    CHECK(SwapchainResult(VK_SUCCESS) == VriResult_Success);
+    // An Android emulator held sideways answers every present with this while the compositor rotates the images.
+    CHECK(SwapchainResult(VK_SUBOPTIMAL_KHR) == VriResult_Success);
+    CHECK(SwapchainResult(VK_ERROR_OUT_OF_DATE_KHR) == VriResult_OutOfDate);
+    CHECK(SwapchainResult(VK_ERROR_SURFACE_LOST_KHR) == VriResult_Failure);
+    CHECK(SwapchainResult(VK_ERROR_DEVICE_LOST) == VriResult_Failure);
 }

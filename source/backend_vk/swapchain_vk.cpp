@@ -432,10 +432,9 @@ namespace vri::vk
             uint32_t index = 0;
             VkResult r     = sc->device->Vkd().vkAcquireNextImageKHR(
                 dev, sc->swapchain, UINT64_MAX, VK_NULL_HANDLE, sc->acquireFence, &index);
-            if (r == VK_ERROR_OUT_OF_DATE_KHR)
-                return VriResult_OutOfDate;
-            if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
-                return VriResult_Failure;
+            const VriResult acquired = SwapchainResult(r);
+            if (acquired != VriResult_Success)
+                return acquired;
 
             sc->device->Vkd().vkWaitForFences(dev, 1, &sc->acquireFence, VK_TRUE, UINT64_MAX);
             sc->currentIndex = index;
@@ -475,10 +474,7 @@ namespace vri::vk
             pi.swapchainCount = 1;
             pi.pSwapchains    = &sc->swapchain;
             pi.pImageIndices  = &sc->currentIndex;
-            VkResult r        = sc->device->Vkd().vkQueuePresentKHR(sc->presentQueue, &pi);
-            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
-                return VriResult_OutOfDate;
-            return r == VK_SUCCESS ? VriResult_Success : VriResult_Failure;
+            return SwapchainResult(sc->device->Vkd().vkQueuePresentKHR(sc->presentQueue, &pi));
         }
 
         VriResult VRI_CALL Resize(VriSwapChain* swapChain, uint32_t width, uint32_t height)
@@ -549,5 +545,14 @@ namespace vri::vk
             return caps.currentExtent;
         return {std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width),
                 std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height)};
+    }
+
+    VriResult SwapchainResult(VkResult result)
+    {
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+            return VriResult_Success;
+        if (result == VK_ERROR_OUT_OF_DATE_KHR)
+            return VriResult_OutOfDate;
+        return VriResult_Failure;
     }
 } // namespace vri::vk
