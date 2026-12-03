@@ -55,3 +55,22 @@ target("vri-webgpu-triangle")
     add_ldflags("-fexceptions", "-sASSERTIONS=2", {force = true})
 target_end()
 end
+
+-- Device creation where the browser's WebGPU is missing or fails: needs both backends, since
+-- VriGraphicsAPI_Auto falls back from WebGPU to WebGL.
+if has_config("vri_backend_wgpu") and has_config("vri_backend_gl") then
+target("vri-web-no-webgpu")
+    set_kind("binary")
+    set_languages("cxx23")
+    set_default(false)
+
+    add_deps("vri")
+    add_files("no_webgpu.cpp")
+
+    set_extension(".html")
+    -- ASYNCIFY: the page waits for vriCreateDeviceAsync's callback with emscripten_sleep, and
+    -- vriCreateDevice creates a browser WebGPU device only with it.
+    add_ldflags("-sEXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-sASYNCIFY", "--emrun", {force = true})
+    add_ldflags("-fexceptions", "-sASSERTIONS=2", {force = true})
+target_end()
+end

@@ -35,7 +35,8 @@ VRI_API VriResult VRI_CALL vriCreateDevice(const VriDeviceCreationDesc* desc, Vr
 /*
  * Create a device and hand it to `callback` instead of returning it. The browser's WebGPU gives out
  * adapters and devices only from its event loop, so a program linked without -sASYNCIFY creates its
- * WebGPU device this way (vriCreateDevice reports VriResult_Unsupported for it there).
+ * WebGPU device this way (vriCreateDevice reports VriResult_Unsupported for it there). In a browser
+ * without WebGPU (no navigator.gpu), both report VriResult_Unsupported for a WebGPU device.
  *
  * `callback` runs exactly once: from the browser event loop while a browser WebGPU device is being
  * requested, otherwise before vriCreateDeviceAsync returns. `device` is NULL unless `result` is
