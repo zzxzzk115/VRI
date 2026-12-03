@@ -161,6 +161,17 @@ namespace vri::wgpu
             return;
         }
 
+#if defined(__EMSCRIPTEN__)
+        // emdawnwebgpu answers a browser without a `gpu` property on navigator, but throws out of the program when
+        // the property is there and undefined.
+        if (!EM_ASM_INT({ return typeof navigator != 'undefined' && !!navigator.gpu; }))
+        {
+            ReportWarning("the browser has no WebGPU (navigator.gpu is not available)");
+            FinishInit(VriResult_Unsupported);
+            return;
+        }
+#endif
+
         WGPUInstanceDescriptor instanceDesc = {};
 #if !defined(__EMSCRIPTEN__)
         // Vulkan, Direct3D 12 and Metal only. While wgpu-native looks for adapters, its OpenGL backend makes contexts
