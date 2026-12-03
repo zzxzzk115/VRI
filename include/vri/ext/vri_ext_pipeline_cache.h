@@ -11,7 +11,7 @@
  *   ... set VriGraphicsPipelineDesc::pipelineCache / VriComputePipelineDesc::pipelineCache = cache
  *       and create pipelines as usual ...
  *   GetPipelineCacheData(cache, NULL, &size); buf = malloc(size);
- *   GetPipelineCacheData(cache, buf, &size);  // write buf to disk for next launch
+ *   GetPipelineCacheData(cache, buf, &size);  // write size bytes of buf to disk for next launch
  *   DestroyPipelineCache(cache);
  *
  * Stale or foreign blobs (different GPU / driver) are detected and ignored by the backend, so it
@@ -36,8 +36,9 @@ typedef struct VriPipelineCacheInterface
                                               VriPipelineCache** outCache);
     void (VRI_CALL *DestroyPipelineCache)(VriPipelineCache* cache);
 
-    /* Serialize the cache. Call with data == NULL to read the required size into *size, then again
-     * with a buffer of that size. *size is updated to the number of bytes written. */
+    /* Serialize the cache. Call with data == NULL to read the largest size the data can have into *size,
+     * then again with a buffer of that size. *size is updated to the number of bytes written, which can be
+     * smaller (Vulkan drivers may write less than they report); keep only those bytes. */
     VriResult (VRI_CALL *GetPipelineCacheData)(VriPipelineCache* cache, void* data, size_t* size);
 } VriPipelineCacheInterface;
 

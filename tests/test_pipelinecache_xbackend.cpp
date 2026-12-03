@@ -10,6 +10,7 @@
 #include <vri/vri.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "shaders/common/triangle_spv.h" // g_triangleSpv (vertex + fragment, no descriptors)
@@ -64,8 +65,9 @@ namespace
         return true;
     }
 
-    void Check(VriGraphicsAPI api, const char* name, const Shaders& s)
+    void Check(VriGraphicsAPI api, const std::string& name, const Shaders& s)
     {
+        INFO("backend: " << name);
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
         dc.graphicsAPI            = api;
@@ -106,14 +108,22 @@ namespace
         REQUIRE(cache != nullptr);
         CHECK(MakePipeline(c, dev, layout, cache, s));
 
-        // 2) serialize (size query, then fetch).
+        // 2) serialize (size query, then fetch). The query gives an upper bound, not the exact size: Vulkan's
+        // vkGetPipelineCacheData returns "the maximum size of the data that can be retrieved from the pipeline
+        // cache" for a null pData, and the fetch is "overwritten with the amount of data actually written",
+        // which a driver may make smaller.
         size_t sz = 0;
         REQUIRE(pc.GetPipelineCacheData(cache, nullptr, &sz) == VriResult_Success);
         CHECK(sz > 0); // at least the cache header
         std::vector<uint8_t> blob(sz);
         size_t               got = sz;
         REQUIRE(pc.GetPipelineCacheData(cache, blob.data(), &got) == VriResult_Success);
-        CHECK(got == sz);
+        const std::string sizes =
+            "[" + name + "] cache data: queried " + std::to_string(sz) + " bytes, wrote " + std::to_string(got);
+        MESSAGE(sizes);
+        CHECK(got > 0);
+        CHECK(got <= sz);
+        blob.resize(got);
 
         // 3) seed a fresh cache with the blob and build another pipeline from it.
         VriPipelineCache* warm = nullptr;
