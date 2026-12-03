@@ -500,7 +500,8 @@ void SetupVertexAttribs(CommandBufferGL* c, int32_t baseVertex = 0)
             if (!bound)
                 continue;
             if (dsa)
-                glVertexArrayVertexBuffer(p->formatVao, vb.slot, bound->id, static_cast<GLintptr>(bound->offset), vb.stride);
+                glVertexArrayVertexBuffer(
+                    p->formatVao, vb.slot, bound->id, static_cast<GLintptr>(bound->offset), vb.stride);
             else
                 glBindVertexBuffer(vb.slot, bound->id, static_cast<GLintptr>(bound->offset), vb.stride);
         }
