@@ -427,10 +427,10 @@ TEST_CASE("Metal descriptors: bindings recorded before rendering survive encoder
 
 TEST_CASE("Metal BC textures: padded block rows and mip offsets round-trip unchanged")
 {
-    VriDeviceCreationDesc dc {};
-    dc.graphicsAPI      = VriGraphicsAPI_Metal;
-    dc.enableValidation = VRI_TRUE;
-    VriDevice* dev      = nullptr;
+    VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
+    dc.graphicsAPI           = VriGraphicsAPI_Metal;
+    dc.enableValidation      = VRI_TRUE;
+    VriDevice* dev           = nullptr;
     if (vriCreateDevice(&dc, &dev) != VriResult_Success)
     {
         MESSAGE("Metal unavailable - skipped");

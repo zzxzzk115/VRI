@@ -26,6 +26,7 @@
 
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -99,6 +100,59 @@ namespace vri::mtl
         // mask so the shader derives gl_ViewIndex from [[amplification_id]] (see CmdSetPipeline).
         static constexpr uint32_t kMtlViewMaskBufferIndex = 24;
 
+        // SPIRV-Cross keeps a function's OpName, and its own list of illegal MSL function names
+        // (CompilerMSL::get_illegal_func_names) omits most Metal Standard Library functions.
+        // Slang can emit a core-library helper such as isfinite as a real SPIR-V function
+        // named after it; the resulting user overload has the same signature as the Metal
+        // built-in and every call becomes ambiguous. Rename such functions before compiling.
+        void RenameMslBuiltinCollisions(spirv_cross::CompilerMSL& comp, const uint32_t* words, size_t wordCount,
+                                        uint32_t entryFunction)
+        {
+            static const std::unordered_set<std::string> kMslBuiltins = {
+                // Relational
+                "all", "any", "isfinite", "isinf", "isnan", "isnormal", "isordered", "isunordered", "select",
+                "signbit",
+                // Common
+                "clamp", "mix", "saturate", "sign", "smoothstep", "step",
+                // Math
+                "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "ceil", "copysign", "cos",
+                "cosh", "cospi", "exp", "exp10", "exp2", "fabs", "fdim", "floor", "fma", "fmax", "fmin",
+                "fract", "frexp", "ilogb", "ldexp", "log", "log10", "log2", "max", "min", "modf", "pow",
+                "powr", "rint", "round", "rsqrt", "sin", "sincos", "sinh", "sinpi", "sqrt", "tan", "tanh",
+                "tanpi", "trunc",
+                // Geometric
+                "cross", "distance", "distance_squared", "dot", "faceforward", "length", "length_squared",
+                "normalize", "reflect", "refract",
+                // Integer
+                "absdiff", "addsat", "clz", "ctz", "extract_bits", "hadd", "insert_bits", "mad24", "madhi",
+                "madsat", "mul24", "mulhi", "popcount", "reverse_bits", "rhadd", "rotate", "subsat",
+                // Derivatives
+                "dfdx", "dfdy", "fwidth",
+                // Packing
+                "pack_float_to_snorm2x16", "pack_float_to_unorm2x16", "pack_half_to_snorm2x16",
+                "pack_half_to_unorm2x16", "unpack_snorm2x16_to_float", "unpack_snorm2x16_to_half",
+                "unpack_unorm2x16_to_float", "unpack_unorm2x16_to_half", "as_type",
+            };
+            constexpr size_t kHeaderWords = 5;
+            for (size_t i = kHeaderWords; i < wordCount;)
+            {
+                const uint32_t count = words[i] >> 16;
+                const uint32_t opcode = words[i] & 0xffffu;
+                if (count == 0 || i + count > wordCount) return;
+                if (opcode == spv::OpFunction && count >= 3)
+                {
+                    const uint32_t id = words[i + 2];
+                    if (id != entryFunction)
+                    {
+                        const std::string& name = comp.get_name(id);
+                        if (kMslBuiltins.count(name))
+                            comp.set_name(id, name + "_vri");
+                    }
+                }
+                i += count;
+            }
+        }
+
         MslResult SpirvToMsl(const DeviceMTL* d, const PipelineLayoutMTL* layout, const VriShaderDesc& sh,
                              spv::ExecutionModel model, uint32_t viewMask = 0)
         {
@@ -141,6 +195,7 @@ namespace vri::mtl
                 }
                 comp.set_msl_options(o);
                 comp.set_entry_point(entry, model);
+                RenameMslBuiltinCollisions(comp, words, wordCount, comp.get_entry_point(entry, model).self);
 
                 // Pin every (set, binding) used by this stage to the Metal slot the
                 // pipeline layout assigned, so binding at draw time matches the shader.
