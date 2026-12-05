@@ -8,11 +8,11 @@
 
 TEST_CASE("Metal buffer dimensions use descriptor ranges across encoder changes")
 {
-    VriDeviceCreationDesc dc {};
-    dc.graphicsAPI      = VriGraphicsAPI_Metal;
-    dc.enableValidation = VRI_TRUE;
-    dc.enabledFeatures  = VriFeature_Bindless;
-    VriDevice* dev      = nullptr;
+    VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
+    dc.graphicsAPI           = VriGraphicsAPI_Metal;
+    dc.enableValidation      = VRI_TRUE;
+    dc.enabledFeatures       = VriFeature_Bindless;
+    VriDevice* dev           = nullptr;
     if (vriCreateDevice(&dc, &dev) != VriResult_Success)
     {
         MESSAGE("Metal with bindless unavailable");

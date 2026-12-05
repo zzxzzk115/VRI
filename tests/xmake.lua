@@ -39,6 +39,7 @@ target("vri-tests")
     add_files("test_compressed_formats_xbackend.cpp") -- sRGB/signed BC, ETC2 and ASTC formats
     add_files("test_validation.cpp")          -- VRI Validation layer catches misuse
     add_files("test_buffer_dimensions_metal.cpp")
+    add_files("test_msl_builtin_names_metal.cpp") -- SPIR-V functions named after MSL built-ins stay unambiguous
     add_files("test_descriptor_xbackend.cpp") -- runs on whichever backends are enabled
     add_files("test_texture_xbackend.cpp")    -- sampled-texture (separate texture+sampler) parity
     add_files("test_texelfetch_xbackend.cpp") -- texelFetch on a sampler-less integer texture (GL dummy sampler)
