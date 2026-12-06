@@ -285,7 +285,11 @@ them on reset or destruction.
   and the GL backend catches that so pipeline creation fails with an error rather than ending the program. One
   program cannot mix the two kinds of exception handling, and the static Slang compiler libraries use
   WebAssembly's. Programs that link VRI need `-fwasm-exceptions` at link time and a browser with WebAssembly
-  exception handling.
+  exception handling. A program linked with `-sASYNCIFY` must not wait or yield from inside a `catch` block: no
+  fence or queue wait, `MapBuffer` on a readback buffer, `vriCreateDevice` for WebGPU or `emscripten_sleep` there.
+  [Binaryen's Asyncify](https://github.com/WebAssembly/binaryen/blob/version_133/src/passes/Asyncify.cpp) supports
+  WebAssembly exceptions except an unwind from within a catch block. Pausing inside a `try` block works. VRI's own
+  catch only reports the error and returns.
 - **External memory / interop** exports OS handles (Win32 / fd) for a buffer/texture's backing
   memory and for timeline fences (`ext/vri_ext_external.h`), so a **CUDA** kernel — or OptiX,
   NVENC, another process, or another graphics API — can import the same memory and timeline.
