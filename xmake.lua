@@ -132,6 +132,12 @@ if is_plat("windows") then
     add_cxxflags("/bigobj") -- avoid big obj
     add_cxxflags("-D_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING")
     add_cxxflags("/EHsc")
+elseif is_plat("wasm") then
+    -- WebAssembly's own exception handling rather than Emscripten's JavaScript-based one: a program cannot mix the
+    -- two, and the static Slang compiler libraries use this one. The GL backend catches the exceptions SPIRV-Cross
+    -- throws. Programs that link VRI need -fwasm-exceptions too (source/xmake.lua adds it publicly) and a browser
+    -- with WebAssembly exception handling.
+    add_cxxflags("-fwasm-exceptions")
 else
     add_cxxflags("-fexceptions")
 end

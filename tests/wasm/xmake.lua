@@ -25,9 +25,9 @@ target("vri-webgl-triangle")
     -- page (hang after resources-created). Opt out until the resizable-ArrayBuffer
     -- path is stable.
     add_ldflags("-sGROWABLE_ARRAYBUFFERS=0", {force = true})
-    -- spirv-cross uses C++ exceptions; enable them at link, plus assertions so a
-    -- runtime abort prints a real message instead of "Aborted(undefined)".
-    add_ldflags("-fexceptions", "-sASSERTIONS=2", {force = true})
+    -- WebAssembly exception handling, which VRI is compiled with (see the root xmake.lua),
+    -- plus assertions so a runtime abort prints a real message instead of "Aborted(undefined)".
+    add_ldflags("-fwasm-exceptions", "-sASSERTIONS=2", {force = true})
 target_end()
 end
 
@@ -52,7 +52,7 @@ target("vri-webgpu-triangle")
     -- Same GROWABLE_ARRAYBUFFERS opt-out as vri-webgl-triangle (the Emscripten 6.0.2
     -- default); here the page died right after device-created.
     add_ldflags("-sGROWABLE_ARRAYBUFFERS=0", {force = true})
-    add_ldflags("-fexceptions", "-sASSERTIONS=2", {force = true})
+    add_ldflags("-fwasm-exceptions", "-sASSERTIONS=2", {force = true})
 target_end()
 end
 
@@ -71,6 +71,6 @@ target("vri-web-no-webgpu")
     -- ASYNCIFY: the page waits for vriCreateDeviceAsync's callback with emscripten_sleep, and
     -- vriCreateDevice creates a browser WebGPU device only with it.
     add_ldflags("-sEXIT_RUNTIME=1", "-sALLOW_MEMORY_GROWTH=1", "-sASYNCIFY", "--emrun", {force = true})
-    add_ldflags("-fexceptions", "-sASSERTIONS=2", {force = true})
+    add_ldflags("-fwasm-exceptions", "-sASSERTIONS=2", {force = true})
 target_end()
 end

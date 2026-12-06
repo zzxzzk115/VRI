@@ -280,6 +280,12 @@ them on reset or destruction.
   thread then failed every call with `GL_INVALID_OPERATION`, even after the WebGPU device was destroyed. On a
   desktop machine with none of the three APIs, `vriCreateDevice` for WebGPU now fails with the error "no WebGPU
   adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)". WebGPU in the browser is unchanged.
+- **Web builds use WebAssembly exception handling** (`-fwasm-exceptions`) since 0.3.15, instead of Emscripten's
+  JavaScript-based exceptions. SPIRV-Cross reports a SPIR-V module it cannot translate for WebGL 2 by throwing,
+  and the GL backend catches that so pipeline creation fails with an error rather than ending the program. One
+  program cannot mix the two kinds of exception handling, and the static Slang compiler libraries use
+  WebAssembly's. Programs that link VRI need `-fwasm-exceptions` at link time and a browser with WebAssembly
+  exception handling.
 - **External memory / interop** exports OS handles (Win32 / fd) for a buffer/texture's backing
   memory and for timeline fences (`ext/vri_ext_external.h`), so a **CUDA** kernel — or OptiX,
   NVENC, another process, or another graphics API — can import the same memory and timeline.

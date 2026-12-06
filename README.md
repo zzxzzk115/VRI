@@ -194,6 +194,14 @@ vriCreateDeviceAsync(&desc, [](void* app, VriResult result, VriDevice* device) {
 Off the browser `vriCreateDeviceAsync` creates the device and `MapBufferAsync` maps the buffer
 before they return.
 
+VRI is compiled with WebAssembly's exception handling (`-fwasm-exceptions`). A program that links it:
+
+- links with `-fwasm-exceptions` too (the `vri` target and package add it) and cannot use Emscripten's
+  JavaScript-based exceptions (`-fexceptions`);
+- needs a browser with WebAssembly exception handling;
+- builds VRI and any other library that uses this exception handling with the same Emscripten version,
+  so they use the same encoding of it.
+
 ### Android
 
 An Android example is a shared library hosted by Google's

@@ -13,9 +13,9 @@ target("example-triangle")
 
     if is_plat("wasm") then
         -- Web build: GLFW (Emscripten port) windowing, ASYNCIFY for WebGPU's async calls,
-        -- -fexceptions for spirv-cross (GL fallback). Emitted as .html for emrun.
+        -- -fwasm-exceptions for spirv-cross (GL fallback). Emitted as .html for emrun.
         set_extension(".html")
-        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fexceptions", "--emrun", {force = true})
+        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fwasm-exceptions", "--emrun", {force = true})
         add_ldflags("--shell-file=" .. path.join(os.scriptdir(), "..", "common", "shell.html"), {force = true}) -- Bevy-style page
     elseif is_plat("android") then
         add_rules("vri.android_example") -- a GameActivity library; `xmake apk example-triangle` packages it
