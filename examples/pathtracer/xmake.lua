@@ -17,7 +17,7 @@ target("example-pathtracer")
         -- glTF tree into MEMFS and point the loader at the virtual path; ASYNCIFY for WebGPU's async ops.
         set_extension(".html")
         add_defines("VRI_GLTF_MODEL_PATH=\"/FlightHelmet/glTF/FlightHelmet.gltf\"")
-        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fexceptions", "--emrun", {force = true})
+        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fwasm-exceptions", "--emrun", {force = true})
         add_ldflags("--shell-file=" .. path.join(os.scriptdir(), "..", "common", "shell.html"), {force = true}) -- Bevy-style page
         add_ldflags("--preload-file=" .. modelDir .. "@/FlightHelmet", {force = true})
     elseif is_plat("android") then

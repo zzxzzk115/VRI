@@ -2185,6 +2185,84 @@ namespace
         return ok;
     }
 
+    // SPIRV-Cross throws on a module it cannot read; the GL backend catches that and reports it, so pipeline creation
+    // fails and the page goes on. This needs C++ exceptions that are caught in the browser: without them the throw
+    // ends the program.
+    void VRI_CALL CountTranspileErrors(void* userArg, VriMessageSeverity severity, const char* message)
+    {
+        if (severity == VriMessageSeverity_Error && std::strstr(message, "SPIRV-Cross transpile failed"))
+            ++*static_cast<int*>(userArg);
+    }
+    bool TranspileFailureProbe()
+    {
+        int                   errors    = 0;
+        VriCallbackInterface  callbacks = {&errors, CountTranspileErrors};
+        VriDeviceCreationDesc dc        = vriDefaultDeviceCreationDesc();
+        dc.graphicsAPI                  = VriGraphicsAPI_OpenGLES;
+        dc.callbackInterface            = &callbacks;
+        VriDevice* dev                  = nullptr;
+        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+            return false;
+        VriCoreInterface c {};
+        if (vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) != VriResult_Success)
+        {
+            vriDestroyDevice(dev);
+            return false;
+        }
+        VriPipelineLayoutDesc ld {};
+        VriPipelineLayout*    layout = nullptr;
+        c.CreatePipelineLayout(dev, &ld, &layout);
+
+        // Five words, the size of a SPIR-V header, whose first is not the SPIR-V magic number.
+        static const uint32_t kNotSpirv[] = {0xDEADBEEFu, 0x00010000u, 0u, 1u, 0u};
+        VriShaderDesc         sh[2] {};
+        sh[0].stage          = VriShaderStage_Vertex;
+        sh[0].bytecode       = kNotSpirv;
+        sh[0].bytecodeSize   = sizeof(kNotSpirv);
+        sh[0].entryPointName = "vertexMain";
+        sh[1].stage          = VriShaderStage_Fragment;
+        sh[1].bytecode       = g_triangleSpv;
+        sh[1].bytecodeSize   = sizeof(g_triangleSpv);
+        sh[1].entryPointName = "fragmentMain";
+        VriColorAttachmentDesc ca {};
+        ca.format         = VriFormat_RGBA8_UNORM;
+        ca.colorWriteMask = VriColorWrite_RGBA;
+        VriGraphicsPipelineDesc pd {};
+        pd.pipelineLayout          = layout;
+        pd.shaders                 = sh;
+        pd.shaderNum               = 2;
+        pd.inputAssembly.topology  = VriPrimitiveTopology_TriangleList;
+        pd.rasterization.cullMode  = VriCullMode_None;
+        pd.rasterization.lineWidth = 1.0f;
+        pd.multisample.sampleNum   = 1;
+        pd.outputMerger.colors     = &ca;
+        pd.outputMerger.colorNum   = 1;
+        std::printf("VRI_WEBGL_STEP: transpile-failure creating a pipeline from a module that is not SPIR-V\n");
+        std::fflush(stdout);
+        VriPipeline*    bad       = nullptr;
+        const VriResult badResult = c.CreateGraphicsPipeline(dev, &pd, &bad);
+
+        // The device still works afterwards.
+        sh[0].bytecode             = g_triangleSpv;
+        sh[0].bytecodeSize         = sizeof(g_triangleSpv);
+        VriPipeline*    good       = nullptr;
+        const VriResult goodResult = c.CreateGraphicsPipeline(dev, &pd, &good);
+        std::printf("VRI_WEBGL_STEP: transpile-failure bad=%d errors=%d good=%d\n",
+                    static_cast<int>(badResult),
+                    errors,
+                    static_cast<int>(goodResult));
+        const bool ok = badResult == VriResult_Failure && bad == nullptr && errors == 1 &&
+                        goodResult == VriResult_Success && good != nullptr;
+        if (good)
+            c.DestroyPipeline(good);
+        if (bad)
+            c.DestroyPipeline(bad);
+        if (layout)
+            c.DestroyPipelineLayout(layout);
+        vriDestroyDevice(dev);
+        return ok;
+    }
+
     // A feature this backend does not grant: refused without bestEffort, absent from enabledFeatures with it.
     bool FeatureProbe(VriGraphicsAPI api)
     {
@@ -2801,6 +2879,7 @@ int main()
 
     const bool mapAsyncPass   = MapAsyncProbe();
     const bool validationPass = ValidationStateProbe();
+    const bool transpilePass  = TranspileFailureProbe();
     const bool featurePass    = FeatureProbe(VriGraphicsAPI_OpenGLES);
     const bool copyPass       = CopyProbe();
     const bool compressedPass = CompressedProbe();
@@ -2820,13 +2899,13 @@ int main()
     const bool pass = triPass && uboPass && texPass && vbufPass && depthPass && blendPass && cullPass && mrtPass &&
                       instPass && scissorPass && computeNoPass && secondPass && mapAsyncPass && validationPass &&
                       featurePass && copyPass && compressedPass && queueWaitPass && cubeArrayPass && layerPass &&
-                      copyRegionPass && msaaPass && swapPass;
+                      copyRegionPass && msaaPass && swapPass && transpilePass;
     std::printf("VRI_WEBGL_RESULT: %s (triangle: ran=%d topRed=%d botRed=%d | ubo: ran=%d green=%d | tex: ran=%d "
                 "blue=%d | vbuf: ran=%d yellow=%d | depth: ran=%d green=%d | blend: ran=%d purple=%d | cull: ran=%d "
                 "green=%d | mrt: ran=%d ok=%d | inst: ran=%d ok=%d | scissor: ran=%d ok=%d | compute-unsupported: "
                 "ran=%d ok=%d | second-context: ran=%d ok=%d | map-async: %d | validation-state: %d | features: %d | "
                 "copies: %d | compressed: %d | queue-wait: %d | cube-array-unsupported: %d | layer-attachments: %d | "
-                "copy-regions: %d | "
+                "copy-regions: %d | transpile-failure: %d | "
                 "msaa: ran=%d edge=%d | swapchain: ran=%d red=%d)\n",
                 pass ? "PASS" : "FAIL",
                 ranTri,
@@ -2863,6 +2942,7 @@ int main()
                 cubeArrayPass,
                 layerPass,
                 copyRegionPass,
+                transpilePass,
                 ranMsaa,
                 msaaEdge,
                 ranSwap,

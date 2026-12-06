@@ -12,10 +12,10 @@ target("example-pbrbasic")
     add_packages("imgui") -- ImGui UI (drawn through VRI by examples/common/imgui_vri.h)
 
     if is_plat("wasm") then
-        -- Web build: ASYNCIFY for WebGPU's async calls, -fexceptions for spirv-cross (GL
+        -- Web build: ASYNCIFY for WebGPU's async calls, -fwasm-exceptions for spirv-cross (GL
         -- fallback). No assets - the sphere mesh + instance grid are generated at startup.
         set_extension(".html")
-        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fexceptions", "--emrun", {force = true})
+        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fwasm-exceptions", "--emrun", {force = true})
         add_ldflags("--shell-file=" .. path.join(os.scriptdir(), "..", "common", "shell.html"), {force = true}) -- Bevy-style page
     elseif is_plat("android") then
         add_rules("vri.android_example") -- a GameActivity library; `xmake apk example-pbrbasic` packages it

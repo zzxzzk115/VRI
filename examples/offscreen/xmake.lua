@@ -12,10 +12,10 @@ target("example-offscreen")
     add_packages("imgui") -- ImGui UI (drawn through VRI by examples/common/imgui_vri.h)
 
     if is_plat("wasm") then
-        -- Web build: GLFW windowing, ASYNCIFY (WebGPU), -fexceptions (spirv-cross), and the
+        -- Web build: GLFW windowing, ASYNCIFY (WebGPU), -fwasm-exceptions (spirv-cross), and the
         -- cube example's .ktx baked into MEMFS via --preload-file (libvultra-style).
         set_extension(".html")
-        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fexceptions", "--emrun", {force = true})
+        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fwasm-exceptions", "--emrun", {force = true})
         add_ldflags("--shell-file=" .. path.join(os.scriptdir(), "..", "common", "shell.html"), {force = true}) -- Bevy-style page
         add_ldflags("--preload-file=" .. path.join(os.scriptdir(), "..", "cube", "assets", "metalplate01_rgba.ktx") .. "@/metalplate01_rgba.ktx", {force = true})
     elseif is_plat("android") then

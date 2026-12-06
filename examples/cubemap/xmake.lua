@@ -15,7 +15,7 @@ target("example-cubemap")
         -- Web build: GLFW (Emscripten port) for windowing, ASYNCIFY for WebGPU's async
         -- device/adapter/map. Emitted as a .html so emrun can host it. No assets to preload.
         set_extension(".html")
-        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fexceptions", "--emrun", {force = true})
+        add_ldflags("-sASYNCIFY", "-sALLOW_MEMORY_GROWTH=1", "-sEXIT_RUNTIME=1", "-fwasm-exceptions", "--emrun", {force = true})
         add_ldflags("--shell-file=" .. path.join(os.scriptdir(), "..", "common", "shell.html"), {force = true}) -- Bevy-style page
     elseif is_plat("android") then
         add_rules("vri.android_example") -- a GameActivity library; `xmake apk example-cubemap` packages it

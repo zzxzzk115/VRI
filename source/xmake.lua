@@ -43,6 +43,8 @@ target("vri")
         -- (6.0.3 reverted the default to off). Chrome rejects those resizable views in
         -- WebGPU queue.writeBuffer, so keep the fixed-view path for browser builds.
         add_ldflags("-sGROWABLE_ARRAYBUFFERS=0", {public = true, force = true})
+        -- VRI is compiled with WebAssembly exception handling (the root xmake.lua), so the program links with it.
+        add_ldflags("-fwasm-exceptions", {public = true, force = true})
     end
 
     -- backend selection (implementations land Phase 1+).
