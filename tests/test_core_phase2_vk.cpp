@@ -438,6 +438,7 @@ TEST_CASE("Vulkan: the device reports Vulkan as its native API")
         return;
     }
     const VriDeviceDesc* dd = ctx.core.GetDeviceDesc(ctx.device);
+    MESSAGE("Vulkan adapter: ", dd->adapter.name);
     CHECK(dd->graphicsAPI == VriGraphicsAPI_Vulkan);
     CHECK(dd->nativeAPI == VriGraphicsAPI_Vulkan);
 }

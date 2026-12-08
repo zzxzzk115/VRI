@@ -38,6 +38,7 @@ namespace
 {
     thread_local bool     t_counting    = false;
     thread_local uint64_t t_allocations = 0;
+    thread_local uint64_t t_frees       = 0; // blocks freed while counting, for the allocator lifetime test
 
     void* Allocate(std::size_t size)
     {
@@ -66,8 +67,17 @@ namespace
         return p;
     }
 
+    void Free(void* p)
+    {
+        if (t_counting && p)
+            ++t_frees;
+        std::free(p);
+    }
+
     void FreeAligned(void* p)
     {
+        if (t_counting && p)
+            ++t_frees;
 #if defined(_WIN32)
         _aligned_free(p);
 #else
@@ -90,12 +100,12 @@ void* operator new[](std::size_t size, std::align_val_t alignment, const std::no
 {
     return AllocateAligned(size, alignment);
 }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
-void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
-void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete(void* p) noexcept { Free(p); }
+void operator delete[](void* p) noexcept { Free(p); }
+void operator delete(void* p, std::size_t) noexcept { Free(p); }
+void operator delete[](void* p, std::size_t) noexcept { Free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { Free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { Free(p); }
 void operator delete(void* p, std::align_val_t) noexcept { FreeAligned(p); }
 void operator delete[](void* p, std::align_val_t) noexcept { FreeAligned(p); }
 void operator delete(void* p, std::size_t, std::align_val_t) noexcept { FreeAligned(p); }
@@ -796,5 +806,60 @@ TEST_CASE("Many signaling submissions per frame make no heap allocation in VRI")
     CheckManySignalingSubmissions(VriGraphicsAPI_Vulkan, "Vulkan");
     CheckManySignalingSubmissions(VriGraphicsAPI_D3D12, "D3D12");
     CheckManySignalingSubmissions(VriGraphicsAPI_OpenGL, "OpenGL");
+    SkipWebGPU();
+}
+
+namespace
+{
+    // Creates a command allocator and command buffers, records each once and destroys the allocator. VRI has no
+    // per-buffer destroy, so what the allocator and its command buffers allocated must all be freed with it. One round
+    // runs uncounted first, so caches a backend fills on first use are not counted.
+    void CheckAllocatorFreesCommandBuffers(VriGraphicsAPI api, const char* name)
+    {
+        VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
+        dc.graphicsAPI           = api;
+        VriDevice* dev           = nullptr;
+        if (CreateDevice(dc, &dev) != VriResult_Success)
+        {
+            MESSAGE("[" << std::string(name) << "] unavailable - skipped");
+            return;
+        }
+        VriCoreInterface c {};
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+
+        const auto round = [&] {
+            VriCommandAllocator* alloc = nullptr;
+            if (c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) != VriResult_Success)
+                return false;
+            bool ok = true;
+            for (int i = 0; i < 4 && ok; ++i)
+            {
+                VriCommandBuffer* cmd = nullptr;
+                ok                    = c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success &&
+                     c.BeginCommandBuffer(cmd) == VriResult_Success && c.EndCommandBuffer(cmd) == VriResult_Success;
+            }
+            c.DestroyCommandAllocator(alloc);
+            return ok;
+        };
+        REQUIRE(round());
+        t_allocations = 0;
+        t_frees       = 0;
+        t_counting    = true;
+        const bool ok = round();
+        t_counting    = false;
+        REQUIRE(ok);
+        MESSAGE("[" << std::string(name) << "] allocated " << t_allocations << ", freed " << t_frees);
+        CHECK(t_allocations > 0);
+        CHECK(t_frees == t_allocations);
+        vriDestroyDevice(dev);
+    }
+} // namespace
+
+// WebGPU is skipped as above; on Windows, test_lifetime_wgpu checks that its allocator frees its command buffers.
+TEST_CASE("Destroying a command allocator frees the command buffers created from it")
+{
+    CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_Vulkan, "Vulkan");
+    CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_D3D12, "D3D12");
+    CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_OpenGL, "OpenGL");
     SkipWebGPU();
 }

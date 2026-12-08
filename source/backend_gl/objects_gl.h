@@ -18,9 +18,12 @@ namespace vri::gl
         DeviceGL* device;
     };
 
+    struct CommandBufferGL;
     struct CommandAllocatorGL
     {
         DeviceGL* device; // GL has no command pool
+        // The command buffers created from this allocator; VRI has no per-buffer destroy, so they are freed with it.
+        std::vector<CommandBufferGL*> buffers;
     };
 
     // Commands execute immediately on the (single, thread-bound) GL context;

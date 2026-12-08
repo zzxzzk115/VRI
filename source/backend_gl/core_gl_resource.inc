@@ -112,11 +112,23 @@ VriResult VRI_CALL CreateCommandAllocator(VriDevice* device, VriQueueType, VriCo
     *out = ToHandle(new CommandAllocatorGL {Dev(device)});
     return VriResult_Success;
 }
-void VRI_CALL      ResetCommandAllocator(VriCommandAllocator*) {}
-void VRI_CALL      DestroyCommandAllocator(VriCommandAllocator* a) { delete reinterpret_cast<CommandAllocatorGL*>(a); }
+void VRI_CALL ResetCommandAllocator(VriCommandAllocator*) {}
+// Frees the allocator's command buffers too. Their render-pass FBOs belong to the device's cache, not to them.
+void VRI_CALL DestroyCommandAllocator(VriCommandAllocator* allocator)
+{
+    if (!allocator)
+        return;
+    auto* a = reinterpret_cast<CommandAllocatorGL*>(allocator);
+    for (CommandBufferGL* c : a->buffers)
+        delete c;
+    delete a;
+}
 VriResult VRI_CALL CreateCommandBuffer(VriCommandAllocator* allocator, VriCommandBuffer** out)
 {
-    *out = ToHandle(new CommandBufferGL {reinterpret_cast<CommandAllocatorGL*>(allocator)->device, 0, GL_TRIANGLES});
+    auto* a      = reinterpret_cast<CommandAllocatorGL*>(allocator);
+    auto* buffer = new CommandBufferGL {a->device, 0, GL_TRIANGLES};
+    a->buffers.push_back(buffer);
+    *out = ToHandle(buffer);
     return VriResult_Success;
 }
 // A command buffer starts with nothing bound, as on Vulkan: bindings from its previous recording would
