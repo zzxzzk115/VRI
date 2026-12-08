@@ -9,6 +9,8 @@
 
 #include <webgpu/webgpu.h>
 
+#include <atomic>
+
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #else
@@ -88,9 +90,10 @@ namespace vri::wgpu
     // Waits until every submission to `queue` so far has completed. Requires CanWait().
     inline WGPUQueueWorkDoneStatus WaitQueueIdle(WGPUInstance instance, WGPUQueue queue)
     {
+        // Another thread's ProcessEvents can run the callback, so done publishes status to this one.
         struct Completion
         {
-            bool                    done   = false;
+            std::atomic<bool>       done {false};
             WGPUQueueWorkDoneStatus status = WGPUQueueWorkDoneStatus_Error;
         } completion;
         WGPUQueueWorkDoneCallbackInfo callback {};
@@ -99,10 +102,10 @@ namespace vri::wgpu
         callback.callback  = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* user, void*) {
             auto* result   = static_cast<Completion*>(user);
             result->status = status;
-            result->done   = true;
+            result->done.store(true, std::memory_order_release);
         };
         const WGPUFuture future = wgpuQueueOnSubmittedWorkDone(queue, callback);
-        WaitFor(instance, future, [&] { return completion.done; });
+        WaitFor(instance, future, [&] { return completion.done.load(std::memory_order_acquire); });
         return completion.status;
     }
 

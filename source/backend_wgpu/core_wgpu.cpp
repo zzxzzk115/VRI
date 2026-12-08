@@ -413,16 +413,17 @@ namespace vri::wgpu
             delete b;
         }
 
+        // Another thread's ProcessEvents can run the callback, so done publishes status to the waiting thread.
         struct MapState
         {
-            bool               done;
-            WGPUMapAsyncStatus status;
+            std::atomic<bool>  done {false};
+            WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
         };
         void OnMap(WGPUMapAsyncStatus status, WGPUStringView, void* ud1, void*)
         {
             auto* s   = static_cast<MapState*>(ud1);
-            s->done   = true;
             s->status = status;
+            s->done.store(true, std::memory_order_release);
         }
 
         void* MappedRange(WGPUBuffer buffer, WGPUMapMode mode, uint64_t offset, uint64_t range)
@@ -449,15 +450,15 @@ namespace vri::wgpu
                 return nullptr;
             }
             const WGPUMapMode         mode = b->mapMode != WGPUMapMode_None ? b->mapMode : WGPUMapMode_Read;
-            MapState                  st   = {};
-            WGPUBufferMapCallbackInfo cb   = {};
-            cb.mode                        = kCallbackMode;
-            cb.callback                    = OnMap;
-            cb.userdata1                   = &st;
+            MapState                  st;
+            WGPUBufferMapCallbackInfo cb = {};
+            cb.mode                      = kCallbackMode;
+            cb.callback                  = OnMap;
+            cb.userdata1                 = &st;
             const WGPUFuture future =
                 wgpuBufferMapAsync(b->buffer, mode, offset, size ? size : WGPU_WHOLE_MAP_SIZE, cb);
-            WaitFor(b->device->Instance(), future, [&] { return st.done; });
-            if (!st.done || st.status != WGPUMapAsyncStatus_Success)
+            WaitFor(b->device->Instance(), future, [&] { return st.done.load(std::memory_order_acquire); });
+            if (!st.done.load(std::memory_order_acquire) || st.status != WGPUMapAsyncStatus_Success)
                 return nullptr;
             return MappedRange(b->buffer, mode, offset, size ? size : WGPU_WHOLE_MAP_SIZE);
         }
