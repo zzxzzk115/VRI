@@ -173,6 +173,13 @@ more arrives from the browser. `UnmapBuffer` before then aborts the map, and the
 `VriResult_Failure`. Every other backend maps on the calling thread and calls back before returning, so wait
 for the work (a fence) first, as for `MapBuffer`.
 
+Known issue, browser WebGPU: destroying a device while a submission that signals a fence is still in flight frees
+the record that submission's completion callback writes. In the browser the device's destruction yields to the event
+loop once and does not wait for those callbacks (desktop WebGPU waits for them). VRI 0.3.15 behaves the same. This
+was found by reading the code; whether the browser still calls the callback after the device is released has not
+been checked. Until it is fixed, wait for the last signaling submission's fence before destroying a browser WebGPU
+device.
+
 `Present(swapChain, waitFence, waitValue)` waits on the GPU for `waitFence` to reach `waitValue`, so a frame
 can be submitted and presented without a host wait. Vulkan submits that wait on the present queue, signalling
 a binary semaphore per swapchain image that `vkQueuePresentKHR` waits on. Metal encodes the wait in the
@@ -277,7 +284,8 @@ them on reset or destruction.
     setting to choose it. The tests do not normally reach it and CI does not cover it. It was run once in full, on
     one machine (NVIDIA GeForce RTX 4090 Laptop GPU, driver 621.24), with the request order changed locally to
     Vulkan first: 228 of 231 test cases passed. The 3 failures were the steady-state allocation tests on WebGPU,
-    which now skip WebGPU.
+    which now skip WebGPU. Dawn's Vulkan backend itself is covered by Linux CI, where WebGPU runs on Vulkan over
+    Mesa's lavapipe (llvmpipe).
   - On Direct3D 12, Dawn compiles shaders with the system FXC (`d3dcompiler_47.dll`); WebGPU features that need
     DXC are unavailable there.
   - The Dawn library is built for the static CRT only, so on Windows the WebGPU backend cannot be configured with
