@@ -89,7 +89,9 @@ typedef struct VriCoreInterface
     VriFormatSupportFlags(VRI_CALL* GetFormatSupport)(const VriDevice* device, VriFormat format);
     VriResult(VRI_CALL* GetQueue)(VriDevice* device, VriQueueType type, uint32_t index, VriQueue** outQueue);
 
-    /* command allocation / recording lifecycle */
+    /* command allocation / recording lifecycle
+       A command buffer has no destroy of its own: it lives until its allocator is destroyed. Reuse a
+       command buffer across frames rather than creating one per frame. */
     VriResult(VRI_CALL* CreateCommandAllocator)(VriDevice*            device,
                                                 VriQueueType          type,
                                                 VriCommandAllocator** outAllocator);

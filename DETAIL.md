@@ -173,6 +173,13 @@ more arrives from the browser. `UnmapBuffer` before then aborts the map, and the
 `VriResult_Failure`. Every other backend maps on the calling thread and calls back before returning, so wait
 for the work (a fence) first, as for `MapBuffer`.
 
+Known issue, browser WebGPU: destroying a device while a submission that signals a fence is still in flight frees
+the record that submission's completion callback writes. In the browser the device's destruction yields to the event
+loop once and does not wait for those callbacks (desktop WebGPU waits for them). VRI 0.3.15 behaves the same. This
+was found by reading the code; whether the browser still calls the callback after the device is released has not
+been checked. Until it is fixed, wait for the last signaling submission's fence before destroying a browser WebGPU
+device.
+
 `Present(swapChain, waitFence, waitValue)` waits on the GPU for `waitFence` to reach `waitValue`, so a frame
 can be submitted and presented without a host wait. Vulkan submits that wait on the present queue, signalling
 a binary semaphore per swapchain image that `vkQueuePresentKHR` waits on. Metal encodes the wait in the
@@ -267,19 +274,31 @@ them on reset or destruction.
   compute but no ray-tracing hardware — VRI traces rays in a **compute shader** instead (🟡). Where
   there's no compute at all (WebGL 2 / OpenGL ES), ray tracing is unavailable.
 - **Bindless on Metal** is implemented but currently unverified (no Apple hardware in CI).
-- **Desktop WebGPU** runs on wgpu-native from webgpu-sdk. wgpu-native picks the native API itself, and
-  VRI does not choose one: a machine with a Vulkan driver runs WebGPU on Vulkan, and a Windows machine
-  without one, such as the CI runner, runs it on Direct3D 12 (WARP). The test suite therefore exercises
-  WebGPU on Direct3D 12 only in CI, not on a local GPU. webgpu-sdk v0.1.3 builds wgpu-native with a fix
-  for 3D buffer ↔ texture copies whose buffer pads each slice (`bufferImageHeight` larger than the copy
-  height), which wgpu-native's Direct3D 12 backend misplaced. VRI issues such copies as one copy rather
-  than slice by slice.
-- **Desktop WebGPU uses Vulkan, Direct3D 12 or Metal only.** Since 0.3.11 VRI asks wgpu-native for its
-  primary backends and leaves out its OpenGL and Direct3D 11 ones. While wgpu-native looked for adapters, its
-  OpenGL backend made contexts of its own current and left none current afterwards. A VRI GL device on the same
-  thread then failed every call with `GL_INVALID_OPERATION`, even after the WebGPU device was destroyed. On a
-  desktop machine with none of the three APIs, `vriCreateDevice` for WebGPU now fails with the error "no WebGPU
-  adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)". WebGPU in the browser is unchanged.
+- **Desktop WebGPU** runs on [Dawn](https://dawn.googlesource.com/dawn), which webgpu-sdk v0.2.1 builds from
+  source into one static library; the browser's WebGPU is reached through Emscripten's emdawnwebgpu, the same Dawn
+  generation. VRI asks Dawn for an adapter on Direct3D 12 and then Vulkan on Windows, on Vulkan on Linux and on
+  Metal on macOS, and never lets Dawn choose: webgpu-sdk's Dawn has no Direct3D 11 or OpenGL backend. On a machine
+  with none of these APIs, `vriCreateDevice` for WebGPU fails with the error "no WebGPU adapter (desktop WebGPU
+  runs on Direct3D 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS)".
+  - On Windows, Dawn's Vulkan is only the fallback for when the Direct3D 12 adapter request fails; VRI has no
+    setting to choose it. The tests do not normally reach it and CI does not cover it. It was run once in full, on
+    one machine (NVIDIA GeForce RTX 4090 Laptop GPU, driver 621.24), with the request order changed locally to
+    Vulkan first: 228 of 231 test cases passed. The 3 failures were the steady-state allocation tests on WebGPU,
+    which now skip WebGPU. Dawn's Vulkan backend itself is covered by Linux CI, where WebGPU runs on Vulkan over
+    Mesa's lavapipe (llvmpipe).
+  - On Direct3D 12, Dawn compiles shaders with the system FXC (`d3dcompiler_47.dll`); WebGPU features that need
+    DXC are unavailable there.
+  - The Dawn library is built for the static CRT only, so on Windows the WebGPU backend cannot be configured with
+    `--runtimes=MD` or `MDd`; configuring fails with the reason.
+  - Once the Direct3D 12 debug layer is on in a process (a VRI Direct3D 12 device created with `enableValidation`
+    turns it on for the whole process), a WebGPU device on Direct3D 12 treats any error the debug layer reports as
+    the loss of the device. One such error is known: the first MSAA resolve into a new texture reports message 1422
+    (a placed render target used before a Discard, Clear or Copy). The cause is in Dawn: its Direct3D 12 backend
+    initializes a resolve target only for a partial resolve (`EnsureResolveTargetInitialized` in
+    `src/dawn/native/d3d12/CommandBufferD3D12.cpp`), and a program that uses Dawn alone, without VRI, reproduces it.
+    On Windows the tests therefore run in two processes, one without the WebGPU backend and one without Direct3D 12.
+  - Before Dawn, desktop WebGPU ran on wgpu-native (webgpu-sdk v0.1.3 and earlier), which wrote GPU timestamps at
+    any point of a command buffer; see the timestamp queries below.
 - **Web builds use WebAssembly exception handling** (`-fwasm-exceptions`) since 0.3.15, instead of Emscripten's
   JavaScript-based exceptions. SPIRV-Cross reports a SPIR-V module it cannot translate for WebGL 2 by throwing,
   and the GL backend catches that so pipeline creation fails with an error rather than ending the program. One
@@ -311,10 +330,10 @@ them on reset or destruction.
   for nanoseconds. The basis of a GPU profiler — see `example-profiler`. On **Vulkan**, **Direct3D
   12**, **Metal** (an `MTLCounterSampleBuffer`; Apple GPUs sample only at encoder stage boundaries,
   so each timestamp opens a one-shot blit encoder, and the counter buffer is resolved CPU-side in the
-  submit's completion handler), **WebGPU** (desktop wgpu-native, via the `timestamp-query` +
-  `TimestampQueryInsideEncoders` features; browser WebGPU timestamps are pass-scoped and not yet
-  wired), and **desktop OpenGL 4.4+** (`glQueryCounter` + a query buffer object; GLES/WebGL have no
-  core timer query). **Occlusion queries** (samples-passed) are also supported on Vulkan + D3D12 +
+  submit's completion handler), and **desktop OpenGL 4.4+** (`glQueryCounter` + a query buffer object;
+  GLES/WebGL have no core timer query). **WebGPU** has none, on the desktop or in the browser: WebGPU writes
+  timestamps only inside passes, and Dawn writes them elsewhere in an encoder only with its `allow_unsafe_apis`
+  toggle, which VRI leaves off. Desktop WebGPU had them on wgpu-native, so moving it to Dawn removed them. **Occlusion queries** (samples-passed) are also supported on Vulkan + D3D12 +
   Metal (a native visibility-result buffer + `MTLVisibilityResultModeCounting`) + desktop OpenGL
   (WebGPU's occlusion binds the query set at pass-begin, which this API doesn't express),
   **pipeline-statistics queries** (per-stage invocation counts, a portable `VriPipelineStatistics`

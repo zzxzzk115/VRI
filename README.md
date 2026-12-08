@@ -105,7 +105,7 @@ How each feature is supported on each backend:
 | Subgroup / wave operations | ✅ | ✅ | ⬜ | ❌ | ❌ | ❌ | ❌ |
 | Multiview (single-pass stereo) | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 | External memory / interop (CUDA) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| GPU timestamp queries | ✅ | ✅ | ✅ | 🟡 | 🟡 | ❌ | ❌ |
+| GPU timestamp queries | ✅ | ✅ | ✅ | ❌ | 🟡 | ❌ | ❌ |
 | Occlusion queries | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
 | Pipeline-statistics queries | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Calibrated GPU+CPU timestamps | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -139,6 +139,17 @@ xmake
 xmake run vri-tests
 ```
 
+On Windows, run the tests with WebGPU and Direct3D 12 in separate processes, as CI does: a Direct3D 12 device with
+validation turns the debug layer on for the whole process, which a WebGPU device on Direct3D 12 does not survive
+(see DETAIL.md).
+
+```sh
+xmake f -o build-no-wgpu --vri_build_tests=y --vri_backend_vulkan=y --vri_backend_gl=y --vri_backend_d3d12=y --vri_backend_wgpu=n
+xmake build vri-tests && xmake run vri-tests
+xmake f -o build-no-d3d12 --vri_build_tests=y --vri_backend_vulkan=y --vri_backend_gl=y --vri_backend_d3d12=n --vri_backend_wgpu=y
+xmake build vri-tests && xmake run vri-tests
+```
+
 The Vulkan backend needs only the loader, not the LunarG SDK: on Linux a distro
 `libvulkan-dev` (plus `libwayland-dev` / `libx11-dev` for whichever window system SDL3 or
 GLFW uses) is enough, and the build links `-lvulkan` when no `VULKAN_SDK` tree is present.
@@ -147,7 +158,10 @@ The SDK is only required for the optional host tool `vri-shaderc`.
 On Windows, VRI and its packages default to the static CRT (`MT`, `MTd` in debug). Pass
 `xmake f --runtimes=MD` (or `MDd`) to build against the DLL runtime instead — the choice
 propagates to all packages, so language bindings that expect the dynamic CRT (e.g. Rust)
-can link without forcing `crt-static` on their side.
+can link without forcing `crt-static` on their side. The WebGPU backend needs `MT` or `MTd`: webgpu-sdk builds
+Dawn for the static CRT only, so configuring it with `MD` or `MDd` fails. In a process where the Direct3D 12 debug
+layer is on, a WebGPU device on Direct3D 12 is lost at the first error the layer reports, such as the first MSAA
+resolve into a new texture (see DETAIL.md).
 
 ### As a subproject
 

@@ -23,9 +23,9 @@ if has_config("vri_backend_vulkan") and not is_plat("wasm") then
     add_requires("volk 1.4.335+0", {configs = {header_only = true}})
 end
 
--- WebGPU backend (prebuilt wgpu-native C API)
+-- WebGPU backend: Dawn, built by webgpu-sdk as one static library (desktop); emdawnwebgpu in the browser
 if has_config("vri_backend_wgpu") then
-    add_requires("webgpu-sdk v0.1.3")
+    add_requires("webgpu-sdk v0.2.1")
 end
 
 -- SPIRV-Cross is required by any backend that transpiles VRI's SPIR-V IR: the GL

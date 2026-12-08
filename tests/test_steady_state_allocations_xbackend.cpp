@@ -1,23 +1,26 @@
 // A frame of the commands a renderer records every frame makes no heap allocation once warmed up, on every backend
-// that comes up: resetting the allocator, barriers, a render pass with a pipeline, a descriptor set, vertex and
-// index buffers, viewport, scissor and draws, buffer and texture copies, an upload, a readback, a compute dispatch
-// where compute exists, and the submission. Each backend runs once as is, and once with VRI's validation layer
+// that comes up except WebGPU: resetting the allocator, barriers, a render pass with a pipeline, a descriptor set,
+// vertex and index buffers, viewport, scissor and draws, buffer and texture copies, an upload, a readback, a compute
+// dispatch where compute exists, and the submission. Each backend runs once as is, and once with VRI's validation layer
 // (enableValidation), which wraps every call; for Vulkan that pass leaves the Khronos validation layer out (see
 // CreateDevice).
 //
 // This binary's global operator new counts the allocations made on the test's own thread while a frame is recorded
-// and submitted. It counts what VRI's C++ code allocates; drivers and the Rust wgpu-native allocate through their
-// own allocators and are not counted.
+// and submitted. Drivers allocate through their own allocators and are not counted, so for Vulkan, Direct3D 12 and
+// OpenGL it counts what VRI's C++ code allocates.
+//
+// WebGPU is skipped, with a message. Its desktop implementation, Dawn, is C++ linked statically into this binary, so
+// its allocations go through the same operator new and cannot be told apart from VRI's. Dawn itself allocates every
+// frame: measured on Windows (Direct3D 12, release), 62 to 65 allocations in a frame of Check, 81 to 92 in a frame of
+// CheckSubmissions, and 19280 in the 64 frames of CheckManySignalingSubmissions.
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
 
 #include "shaders/tests/compute_fill_dxbc.h" // g_computeFillDxbcCS
 #include "shaders/tests/compute_fill_spv.h"  // g_computeFillSpv
-#include "shaders/tests/compute_fill_wgsl.h" // g_computeFillWgsl
 #include "shaders/tests/triangle_tex_dxbc.h" // g_triangleTexDxbcVS / g_triangleTexDxbcPS
 #include "shaders/tests/triangle_tex_spv.h"  // g_triangleTexSpv
-#include "shaders/tests/triangle_tex_wgsl.h" // g_triangleTexWgsl
 
 #include <cstdint>
 #include <cstdlib>
@@ -667,12 +670,8 @@ namespace
         vriDestroyDevice(dev);
     }
 
-    // More than WebGPU reserves when its queue is created (8 completion records of 4 signal fences each, see
-    // objects_wgpu.h): 12 signaling submissions per frame, one of them signaling 6 fences. WebGPU then grows its
-    // pool and records once, up to the most submissions in flight at the same moment. That moment depends on how fast
-    // the GPU finishes, so the growth can come in any of the measured frames, but its total cannot grow with the
-    // number of frames. Every other backend allocates nothing.
-    void CheckSubmissionsBeyondReserve(VriGraphicsAPI api, const char* name)
+    // 12 signaling submissions per frame, one of them signaling 6 fences; after one warm-up frame, no allocation.
+    void CheckManySignalingSubmissions(VriGraphicsAPI api, const char* name)
     {
         VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
         dc.graphicsAPI           = api;
@@ -748,17 +747,8 @@ namespace
             t_counting = false;
             total += t_allocations;
         }
-        MESSAGE("[" << std::string(name) << "] allocations in 64 frames beyond the reserve: " << total);
-        if (api == VriGraphicsAPI_WebGPU)
-        {
-            // At most: 4 records past the 8 reserved (a record and its fences each), the reserved records' fences
-            // growing to 6 once each, and the two record vectors growing once each.
-            CHECK(total <= 4 * 2 + 12 + 2);
-        }
-        else
-        {
-            CHECK(total == 0);
-        }
+        MESSAGE("[" << std::string(name) << "] allocations in 64 frames of 12 signaling submissions: " << total);
+        CHECK(total == 0);
 
         c.DeviceWaitIdle(dev);
         for (VriFence* fence : fences)
@@ -767,6 +757,12 @@ namespace
         c.DestroyBuffer(target);
         c.DestroyBuffer(source);
         vriDestroyDevice(dev);
+    }
+
+    // See the top of this file.
+    void SkipWebGPU()
+    {
+        MESSAGE("[WebGPU] skipped: Dawn is linked into this binary, so its own allocations are counted with VRI's");
     }
 } // namespace
 
@@ -778,12 +774,6 @@ TEST_CASE("Steady-state frames make no heap allocation in VRI")
                          sizeof(g_triangleTexSpv),
                          g_computeFillSpv,
                          sizeof(g_computeFillSpv)};
-    const Shaders wgsl {g_triangleTexWgsl,
-                        sizeof(g_triangleTexWgsl),
-                        g_triangleTexWgsl,
-                        sizeof(g_triangleTexWgsl),
-                        g_computeFillWgsl,
-                        sizeof(g_computeFillWgsl)};
     const Shaders dxbc {g_triangleTexDxbcVS,
                         sizeof(g_triangleTexDxbcVS),
                         g_triangleTexDxbcPS,
@@ -796,7 +786,7 @@ TEST_CASE("Steady-state frames make no heap allocation in VRI")
         Check(VriGraphicsAPI_Vulkan, "Vulkan", spirv, validation);
         Check(VriGraphicsAPI_D3D12, "D3D12", dxbc, validation);
         Check(VriGraphicsAPI_OpenGL, "OpenGL", spirv, validation);
-        Check(VriGraphicsAPI_WebGPU, "WebGPU", wgsl, validation);
+        SkipWebGPU();
     }
 }
 
@@ -807,16 +797,16 @@ TEST_CASE("Steady-state submissions make no heap allocation in VRI: several per 
         CheckSubmissions(VriGraphicsAPI_Vulkan, "Vulkan", validation);
         CheckSubmissions(VriGraphicsAPI_D3D12, "D3D12", validation);
         CheckSubmissions(VriGraphicsAPI_OpenGL, "OpenGL", validation);
-        CheckSubmissions(VriGraphicsAPI_WebGPU, "WebGPU", validation);
+        SkipWebGPU();
     }
 }
 
-TEST_CASE("Submissions beyond WebGPU's reserve grow its pool once, not every frame")
+TEST_CASE("Many signaling submissions per frame make no heap allocation in VRI")
 {
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_Vulkan, "Vulkan");
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_D3D12, "D3D12");
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_OpenGL, "OpenGL");
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_WebGPU, "WebGPU");
+    CheckManySignalingSubmissions(VriGraphicsAPI_Vulkan, "Vulkan");
+    CheckManySignalingSubmissions(VriGraphicsAPI_D3D12, "D3D12");
+    CheckManySignalingSubmissions(VriGraphicsAPI_OpenGL, "OpenGL");
+    SkipWebGPU();
 }
 
 namespace
@@ -865,10 +855,11 @@ namespace
     }
 } // namespace
 
-// WebGPU is not run here: its own fix and lifetime test come with the move to Dawn.
+// WebGPU is skipped as above; on Windows, test_lifetime_wgpu checks that its allocator frees its command buffers.
 TEST_CASE("Destroying a command allocator frees the command buffers created from it")
 {
     CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_Vulkan, "Vulkan");
     CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_D3D12, "D3D12");
     CheckAllocatorFreesCommandBuffers(VriGraphicsAPI_OpenGL, "OpenGL");
+    SkipWebGPU();
 }

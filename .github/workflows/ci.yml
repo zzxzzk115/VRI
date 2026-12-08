@@ -161,9 +161,22 @@ jobs:
           }
           if (-not ($output -match 'Vulkan adapter: llvmpipe')) { throw 'the Vulkan adapter is not llvmpipe' }
 
-      - name: Test (Windows)
+      # Two processes on Windows: a Direct3D 12 device with validation turns the debug layer on for the whole process,
+      # and Dawn then loses a WebGPU device on Direct3D 12 at the debug layer's first error (DETAIL.md). One build
+      # leaves the WebGPU backend out and the other Direct3D 12; together they run every test case.
+      - name: Test (Windows, without WebGPU)
         if: runner.os == 'Windows'
-        run: xmake run vri-tests
+        run: |
+          xmake f -y -m release -p windows -o build-no-wgpu --vri_backend_vulkan=y --vri_backend_wgpu=n --vri_backend_gl=y --vri_backend_d3d12=y --vri_build_tests=y --vri_build_tools=n --vri_build_examples=n
+          xmake build -y vri-tests
+          xmake run vri-tests
+
+      - name: Test (Windows, without Direct3D 12)
+        if: runner.os == 'Windows'
+        run: |
+          xmake f -y -m release -p windows -o build-no-d3d12 --vri_backend_vulkan=y --vri_backend_wgpu=y --vri_backend_gl=y --vri_backend_d3d12=n --vri_build_tests=y --vri_build_tools=n --vri_build_examples=n
+          xmake build -y vri-tests
+          xmake run vri-tests
 
   # macOS: build + run gate. Verified green (build compiles on AppleClang; the test run
   # passes - GPU backends self-skip without a device/ICD: no MoltenVK Vulkan ICD here,
@@ -238,6 +251,10 @@ jobs:
 
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14
+        with:
+          # Pinned: its emdawnwebgpu is the Dawn (dfc836b2) desktop WebGPU uses through webgpu-sdk. Changing it is a
+          # deliberate upgrade.
+          version: 7.0.1
 
       - name: Setup Chrome
         id: setup-chrome
@@ -273,6 +290,10 @@ jobs:
 
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14
+        with:
+          # Pinned: its emdawnwebgpu is the Dawn (dfc836b2) desktop WebGPU uses through webgpu-sdk. Changing it is a
+          # deliberate upgrade.
+          version: 7.0.1
 
       - name: Setup Chrome
         id: setup-chrome

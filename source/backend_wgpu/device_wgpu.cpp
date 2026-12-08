@@ -1,20 +1,35 @@
 #include "device_wgpu.h"
 #include "core_wgpu.h"
+#include "events_wgpu.h"
 #include "query_wgpu.h"
 #include "swapchain_wgpu.h"
-#include "wgpu_native.h" // webgpu.h + native poll helpers (browser yields via ASYNCIFY)
 
 #include "core/imgui_vri.h" // backend-agnostic built-in ImGui renderer
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace vri::wgpu
 {
     namespace
     {
+#if !defined(__EMSCRIPTEN__)
+        // The native APIs desktop WebGPU runs on, in the order they are asked for. Dawn is never left to choose,
+        // which could give its Direct3D 11 or OpenGL backend (both are left out of webgpu-sdk's build anyway).
+#if defined(_WIN32)
+        constexpr WGPUBackendType kBackends[] = {WGPUBackendType_D3D12, WGPUBackendType_Vulkan};
+#elif defined(__APPLE__)
+        constexpr WGPUBackendType kBackends[] = {WGPUBackendType_Metal};
+#else
+        constexpr WGPUBackendType kBackends[] = {WGPUBackendType_Vulkan};
+#endif
+#endif
+
         // The API a WebGPU adapter is implemented on.
         VriGraphicsAPI ToNativeAPI(WGPUBackendType backend)
         {
@@ -84,9 +99,25 @@ namespace vri::wgpu
         // not reach the destroyed device.
         for (AsyncMapWGPU* request : m_pendingMaps)
             request->device = nullptr;
+        if (m_queue)
+            SettleQueue(m_instance, m_queue);
+#else
+        if (m_queue)
+        {
+            SettleQueue(m_instance, m_queue);
+            // Waiting ran only that callback. The earlier submissions' callbacks would run at a later ProcessEvents,
+            // or when the instance is released (Dawn's EventManager::~EventManager, with CallbackCancelled) - after
+            // their records are gone if a WebGPU object the caller leaked keeps the instance alive. Run them now.
+            const auto pending = [this] {
+                std::lock_guard lock(m_queueObj.completionMutex);
+                return std::ranges::any_of(m_queueObj.completions, [](const auto& completion) {
+                    return !completion->done.load(std::memory_order_acquire);
+                });
+            };
+            while (pending())
+                PumpInstance(m_instance);
+        }
 #endif
-        if (m_device)
-            PollDevice(m_device);
         // Release the queue too (wgpuDeviceGetQueue returns an owned ref that holds the
         // device alive); without this the device + its memory leak across create/destroy
         // cycles, exhausting limited adapters (CI software WebGPU OOMs).
@@ -174,12 +205,10 @@ namespace vri::wgpu
 
         WGPUInstanceDescriptor instanceDesc = {};
 #if !defined(__EMSCRIPTEN__)
-        // Vulkan, Direct3D 12 and Metal only. While wgpu-native looks for adapters, its OpenGL backend makes contexts
-        // of its own current and leaves none current, which breaks a VRI GL device on the same thread.
-        WGPUInstanceExtras extras = {};
-        extras.chain.sType        = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-        extras.backends           = WGPUInstanceBackend_Primary;
-        instanceDesc.nextInChain  = &extras.chain;
+        // Blocking waits (fences, MapBuffer, QueueWaitIdle) wait on futures with wgpuInstanceWaitAny.
+        const WGPUInstanceFeatureName timedWaitAny = WGPUInstanceFeatureName_TimedWaitAny;
+        instanceDesc.requiredFeatureCount          = 1;
+        instanceDesc.requiredFeatures              = &timedWaitAny;
 #endif
         m_instance = wgpuCreateInstance(&instanceDesc);
         if (!m_instance)
@@ -188,9 +217,16 @@ namespace vri::wgpu
             FinishInit(VriResult_Failure);
             return;
         }
+        RequestAdapter();
+    }
 
-        WGPURequestAdapterOptions aopts    = {};
-        aopts.powerPreference              = WGPUPowerPreference_HighPerformance;
+    void DeviceWGPU::RequestAdapter()
+    {
+        WGPURequestAdapterOptions aopts = {};
+        aopts.powerPreference           = WGPUPowerPreference_HighPerformance;
+#if !defined(__EMSCRIPTEN__)
+        aopts.backendType = kBackends[m_backendIndex];
+#endif
         WGPURequestAdapterCallbackInfo acb = {};
         acb.mode                           = kCallbackMode;
         acb.callback                       = OnAdapter;
@@ -206,7 +242,13 @@ namespace vri::wgpu
 #if defined(__EMSCRIPTEN__)
             self->ReportError("no WebGPU adapter");
 #else
-            self->ReportError("no WebGPU adapter (desktop WebGPU runs on Vulkan, Direct3D 12 or Metal)");
+            if (++self->m_backendIndex < std::size(kBackends))
+            {
+                self->RequestAdapter();
+                return;
+            }
+            self->ReportError("no WebGPU adapter (desktop WebGPU runs on Direct3D 12 or Vulkan on Windows, Vulkan on "
+                              "Linux, Metal on macOS)");
 #endif
             self->FinishInit(VriResult_Failure);
             return;
@@ -217,42 +259,16 @@ namespace vri::wgpu
 
     void DeviceWGPU::RequestDevice()
     {
-        // Opt into timestamp queries when the adapter supports them (for the query interface).
-        // VRI's CmdWriteTimestamp records at arbitrary encoder points, which wgpu-native gates
-        // behind the native TimestampQueryInsideEncoders feature; the browser (emdawnwebgpu) has
-        // no such feature (timestamps are pass-scoped there), so timestamps are native-only.
-        const bool hasTsQuery = wgpuAdapterHasFeature(m_adapter, WGPUFeatureName_TimestampQuery) != 0;
-#if !defined(__EMSCRIPTEN__)
-        const bool hasTsInside =
-            wgpuAdapterHasFeature(m_adapter,
-                                  static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders)) != 0;
-#else
-        const bool hasTsInside = false;
-#endif
-        m_hasTimestamp = hasTsQuery && hasTsInside;
-
+        // No timestamp queries: VRI's CmdWriteTimestamp records at any point of an encoder, which WebGPU allows only
+        // inside passes. Dawn writes encoder timestamps only with its allow_unsafe_apis toggle, which VRI does not
+        // turn on, so desktop WebGPU reports them unsupported as the browser does.
         WGPUDeviceDescriptor deviceDesc                  = {};
         deviceDesc.uncapturedErrorCallbackInfo.callback  = OnUncapturedError;
         deviceDesc.uncapturedErrorCallbackInfo.userdata1 = this;
-        // At most: two timestamp features, adapter-specific formats, float32-filterable, three compression families.
-        WGPUFeatureName requiredFeatures[7] = {};
+        // At most: float32-filterable, three compression families. Storage textures stay within core WebGPU (read-write
+        // for the r32 formats only), which is what GetFormatSupport reports.
+        WGPUFeatureName requiredFeatures[4] = {};
         uint32_t        featureCount        = 0;
-        if (m_hasTimestamp)
-        {
-            requiredFeatures[featureCount++] = WGPUFeatureName_TimestampQuery;
-#if !defined(__EMSCRIPTEN__)
-            requiredFeatures[featureCount++] =
-                static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders);
-#endif
-        }
-#if !defined(__EMSCRIPTEN__)
-        // wgpu-native keeps read-write storage textures, even the r32 formats core WebGPU allows, behind this
-        // native feature; the browser has them in core.
-        const auto adapterFormats =
-            static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures);
-        if (wgpuAdapterHasFeature(m_adapter, adapterFormats) != 0)
-            requiredFeatures[featureCount++] = adapterFormats;
-#endif
         // 32-bit float textures are filterable where the adapter allows it; without the feature they are only
         // loaded, or sampled with a non-filtering sampler.
         m_hasFloat32Filterable = wgpuAdapterHasFeature(m_adapter, WGPUFeatureName_Float32Filterable) != 0;
@@ -347,12 +363,11 @@ namespace vri::wgpu
         WGPULimits limits = {};
         if (wgpuDeviceGetLimits(m_device, &limits) == WGPUStatus_Success)
         {
-            m_desc.texture1DMaxDim         = limits.maxTextureDimension1D;
-            m_desc.texture2DMaxDim         = limits.maxTextureDimension2D;
-            m_desc.texture3DMaxDim         = limits.maxTextureDimension3D;
-            m_desc.textureArrayLayerMaxNum = limits.maxTextureArrayLayers;
-            // wgpu-native leaves this field 0; such a device has the core default of 8.
-            m_desc.attachmentColorMaxNum         = limits.maxColorAttachments != 0 ? limits.maxColorAttachments : 8;
+            m_desc.texture1DMaxDim               = limits.maxTextureDimension1D;
+            m_desc.texture2DMaxDim               = limits.maxTextureDimension2D;
+            m_desc.texture3DMaxDim               = limits.maxTextureDimension3D;
+            m_desc.textureArrayLayerMaxNum       = limits.maxTextureArrayLayers;
+            m_desc.attachmentColorMaxNum         = limits.maxColorAttachments;
             m_desc.bufferMaxSize                 = limits.maxBufferSize;
             m_desc.constantBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment;
             m_desc.storageBufferOffsetAlignment  = limits.minStorageBufferOffsetAlignment;
@@ -362,17 +377,16 @@ namespace vri::wgpu
             m_desc.queueCount[t] = 1;
         // Every queue type is the device's one WebGPU queue.
         m_desc.hasAsyncComputeQueue = VRI_FALSE;
-        // WebGPU compute is wired (CreateComputePipeline + compute pass / CmdDispatch),
-        // on both native (wgpu-native) and the browser (emdawnwebgpu).
+        // WebGPU compute is wired (CreateComputePipeline + compute pass / CmdDispatch).
         m_desc.hasComputeShader = VRI_TRUE;
         // CmdClearStorageTexture copies from a buffer: the formats WebGPU stores, on CopyDst textures.
         m_desc.hasClearStorageTexture = VRI_TRUE;
         // WebGPU has no geometry or tessellation stages.
         m_desc.hasGeometryShader = VRI_FALSE;
         m_desc.hasTessellation   = VRI_FALSE;
-        // Timestamp query values are already in nanoseconds (period = 1).
-        m_desc.hasTimestampQueries        = m_hasTimestamp ? VRI_TRUE : VRI_FALSE;
-        m_desc.timestampPeriodNanoseconds = m_hasTimestamp ? 1.0f : 0.0f;
+        // No point timestamps (see RequestDevice).
+        m_desc.hasTimestampQueries        = VRI_FALSE;
+        m_desc.timestampPeriodNanoseconds = 0.0f;
     }
 
     void DeviceWGPU::FillRegistry()
@@ -419,7 +433,7 @@ namespace vri::wgpu
             },
             creation);
 #else
-        // wgpu-native runs its callbacks only while the instance's events are pumped, which the
+        // Natively the callbacks run only while the instance's events are processed, which the
         // synchronous Init does.
         VriResult         result = VriResult_Failure;
         core::DeviceBase* device = CreateDevice(desc, result);

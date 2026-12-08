@@ -1,4 +1,8 @@
 // Phase-0 smoke tests for the VRI entry points and C++ wrapper.
+//
+// On Windows the suite runs as two processes, one built without the WebGPU backend and one without Direct3D 12: a
+// Direct3D 12 device with validation turns the debug layer on for the whole process, and Dawn then loses a WebGPU
+// device on Direct3D 12 at the layer's first error (DETAIL.md, the desktop WebGPU notes).
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 

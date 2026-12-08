@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 namespace
 {
@@ -225,7 +226,29 @@ TEST_CASE("Query pool: Vulkan timestamps advance across GPU work") { RunTimestam
 
 TEST_CASE("Query pool: D3D12 timestamps advance across GPU work") { RunTimestamp(VriGraphicsAPI_D3D12, "D3D12"); }
 
-TEST_CASE("Query pool: WebGPU timestamps advance across GPU work") { RunTimestamp(VriGraphicsAPI_WebGPU, "WebGPU"); }
+// WebGPU writes timestamps only inside passes (Dawn elsewhere only with allow_unsafe_apis, which VRI leaves off), so
+// the backend reports no timestamps and refuses every query pool.
+TEST_CASE("Query pool: WebGPU reports no timestamps and refuses timestamp pools")
+{
+    Dev d;
+    if (!Init(d, VriGraphicsAPI_WebGPU))
+    {
+        MESSAGE("[WebGPU] unavailable - skipping query test");
+        return;
+    }
+    const VriDeviceDesc* dd = d.core.GetDeviceDesc(d.device);
+    CHECK(dd->hasTimestampQueries == VRI_FALSE);
+    CHECK(dd->hasTimestampRangeQueries == VRI_FALSE);
+    VriQueryInterface query {};
+    REQUIRE(vriGetInterface(d.device, VRI_INTERFACE_QUERY, sizeof(query), &query) == VriResult_Success);
+    for (const VriQueryType type : {VriQueryType_Timestamp, VriQueryType_TimestampRange})
+    {
+        const VriQueryPoolDesc desc {type, 2};
+        VriQueryPool*          pool = nullptr;
+        CHECK(query.CreateQueryPool(d.device, &desc, &pool) == VriResult_Unsupported);
+        CHECK(pool == nullptr);
+    }
+}
 
 // Desktop GL only (GLES/WebGL report no timestamp support and self-skip). Software GL clocks
 // may read 0, so only monotonicity is required here.

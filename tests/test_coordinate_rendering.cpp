@@ -425,6 +425,8 @@ TEST_CASE("coordinate rendering preserves asymmetric texture depth and culling a
             CHECK(pixel(4, 4) == Pixel {0, 0, 0, 255});
             if (reference.empty())
             {
+                // The other backends are compared with this one's image.
+                MESSAGE("Coordinate rendering reference: graphics API ", static_cast<int>(api));
                 reference = image;
             }
             else
