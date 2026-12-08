@@ -187,8 +187,7 @@ namespace vri::wgpu
             if (!swapChain)
                 return;
             SwapChainWGPU* sc = SC(swapChain);
-            if (CanWait())
-                WaitQueueIdle(sc->device->Instance(), sc->device->Queue());
+            SettleQueue(sc->device->Instance(), sc->device->Queue());
             if (sc->acquired)
                 wgpuTextureRelease(sc->acquired);
             if (sc->surface)
@@ -272,8 +271,7 @@ namespace vri::wgpu
         VriResult VRI_CALL Resize(VriSwapChain* swapChain, uint32_t width, uint32_t height)
         {
             SwapChainWGPU* sc = SC(swapChain);
-            if (CanWait())
-                WaitQueueIdle(sc->device->Instance(), sc->device->Queue());
+            SettleQueue(sc->device->Instance(), sc->device->Queue());
             sc->width          = width;
             sc->height         = height;
             sc->current.width  = width;

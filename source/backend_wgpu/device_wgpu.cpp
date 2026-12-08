@@ -6,10 +6,12 @@
 
 #include "core/imgui_vri.h" // backend-agnostic built-in ImGui renderer
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace vri::wgpu
@@ -97,9 +99,25 @@ namespace vri::wgpu
         // not reach the destroyed device.
         for (AsyncMapWGPU* request : m_pendingMaps)
             request->device = nullptr;
+        if (m_queue)
+            SettleQueue(m_instance, m_queue);
+#else
+        if (m_queue)
+        {
+            SettleQueue(m_instance, m_queue);
+            // Waiting ran only that callback. The earlier submissions' callbacks would run at a later ProcessEvents,
+            // or when the instance is released (Dawn's EventManager::~EventManager, with CallbackCancelled) - after
+            // their records are gone if a WebGPU object the caller leaked keeps the instance alive. Run them now.
+            const auto pending = [this] {
+                std::lock_guard lock(m_queueObj.completionMutex);
+                return std::ranges::any_of(m_queueObj.completions, [](const auto& completion) {
+                    return !completion->done.load(std::memory_order_acquire);
+                });
+            };
+            while (pending())
+                PumpInstance(m_instance);
+        }
 #endif
-        if (m_queue && CanWait())
-            WaitQueueIdle(m_instance, m_queue);
         // Release the queue too (wgpuDeviceGetQueue returns an owned ref that holds the
         // device alive); without this the device + its memory leak across create/destroy
         // cycles, exhausting limited adapters (CI software WebGPU OOMs).
@@ -247,16 +265,10 @@ namespace vri::wgpu
         WGPUDeviceDescriptor deviceDesc                  = {};
         deviceDesc.uncapturedErrorCallbackInfo.callback  = OnUncapturedError;
         deviceDesc.uncapturedErrorCallbackInfo.userdata1 = this;
-        // At most: two texture format tiers, float32-filterable, three compression families.
-        WGPUFeatureName requiredFeatures[6] = {};
+        // At most: float32-filterable, three compression families. Storage textures stay within core WebGPU (read-write
+        // for the r32 formats only), which is what GetFormatSupport reports.
+        WGPUFeatureName requiredFeatures[4] = {};
         uint32_t        featureCount        = 0;
-        // Read-write storage textures beyond core's r32 formats, and more storage and render formats, where the
-        // adapter offers them.
-        for (const WGPUFeatureName tier : {WGPUFeatureName_TextureFormatsTier1, WGPUFeatureName_TextureFormatsTier2})
-        {
-            if (wgpuAdapterHasFeature(m_adapter, tier) != 0)
-                requiredFeatures[featureCount++] = tier;
-        }
         // 32-bit float textures are filterable where the adapter allows it; without the feature they are only
         // loaded, or sampled with a non-filtering sampler.
         m_hasFloat32Filterable = wgpuAdapterHasFeature(m_adapter, WGPUFeatureName_Float32Filterable) != 0;

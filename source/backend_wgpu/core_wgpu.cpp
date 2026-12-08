@@ -281,7 +281,9 @@ namespace vri::wgpu
         }
         void VRI_CALL ResetCommandAllocator(VriCommandAllocator*) {}
         // Frees the allocator's command buffers with what they still hold. A leaked WebGPU object keeps its device,
-        // and Dawn's native device under it, alive.
+        // and Dawn's native device under it, alive. A pass released without End makes Dawn record a validation
+        // error that waits for the encoder's Finish (EncodingContext::EnsurePassExited); the encoder is released
+        // unfinished, so the error is dropped with it.
         void VRI_CALL DestroyCommandAllocator(VriCommandAllocator* allocator)
         {
             if (!allocator)
@@ -1290,7 +1292,10 @@ namespace vri::wgpu
 
 #if !defined(__EMSCRIPTEN__)
         // Waits until the submission that signals `f` with `value` or more has completed, or returns at once when no
-        // such submission is in flight.
+        // such submission is in flight; WaitForFence then polls until another thread submits one. wgpu-native's
+        // wgpuDevicePoll(wait) did the same: it waited only for the last submission (wgpu-core v24
+        // Device::maintain). WaitAny's result is not needed: the record it waits on belongs to the queue, so the
+        // callback never writes freed memory, and WaitForFence reads the fence value again either way.
         void WaitForSignal(FenceWGPU* f, uint64_t value)
         {
             QueueWGPU* queue  = f->device->GetQueue(VriQueueType_Graphics);
@@ -1959,9 +1964,18 @@ namespace vri::wgpu
             commands.clear();
             for (uint32_t i = 0; i < submit->commandBufferNum; ++i)
                 commands.push_back(CB(submit->commandBuffers[i])->finished);
-            SubmissionCompletionWGPU* completion = nullptr;
+            wgpuQueueSubmit(q->queue, commands.size(), commands.data());
+            for (uint32_t i = 0; i < submit->commandBufferNum; ++i)
+            {
+                auto* command = CB(submit->commandBuffers[i]);
+                wgpuCommandBufferRelease(command->finished);
+                command->finished = nullptr;
+            }
             if (submit->signalFenceNum)
             {
+                // One lock covers the record from its reuse until it is published with its future, so a waiting
+                // thread never finds it without one. The callback takes no lock, so registering it here cannot
+                // deadlock wherever it runs.
                 std::lock_guard                           lock(q->completionMutex);
                 std::unique_ptr<SubmissionCompletionWGPU> pending;
                 if (q->spareCompletions.empty())
@@ -1984,24 +1998,11 @@ namespace vri::wgpu
                 {
                     const auto& signal = submit->signalFences[i];
                     pending->signals.emplace_back(Fen(signal.fence), signal.value);
+                    Fen(signal.fence)->submittedValue = signal.value;
                 }
-                completion = pending.get();
-                q->completions.push_back(std::move(pending));
-            }
-            wgpuQueueSubmit(q->queue, commands.size(), commands.data());
-            for (uint32_t i = 0; i < submit->commandBufferNum; ++i)
-            {
-                auto* command = CB(submit->commandBuffers[i]);
-                wgpuCommandBufferRelease(command->finished);
-                command->finished = nullptr;
-            }
-            if (completion)
-            {
-                for (const auto& [fence, value] : completion->signals)
-                    fence->submittedValue = value;
                 WGPUQueueWorkDoneCallbackInfo callback {};
                 callback.mode      = kCallbackMode;
-                callback.userdata1 = completion;
+                callback.userdata1 = pending.get();
                 callback.callback  = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* user, void*) {
                     // The queue owns this record until the host observes done. The
                     // callback never dereferences borrowed fence handles.
@@ -2009,8 +2010,8 @@ namespace vri::wgpu
                     result->status = status;
                     result->done.store(true, std::memory_order_release);
                 };
-                std::lock_guard lock(q->completionMutex);
-                completion->future = wgpuQueueOnSubmittedWorkDone(q->queue, callback);
+                pending->future = wgpuQueueOnSubmittedWorkDone(q->queue, callback);
+                q->completions.push_back(std::move(pending));
             }
             return VriResult_Success;
         }

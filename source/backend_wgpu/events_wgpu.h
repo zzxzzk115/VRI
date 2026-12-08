@@ -11,6 +11,9 @@
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
+#else
+#include <cstdio>
+#include <cstdlib>
 #endif
 
 namespace vri::wgpu
@@ -67,8 +70,17 @@ namespace vri::wgpu
 #else
         WGPUFutureWaitInfo wait = {};
         wait.future             = future;
-        while (!done() && wgpuInstanceWaitAny(instance, 1, &wait, UINT64_MAX) == WGPUWaitStatus_TimedOut)
+        while (!done())
         {
+            // Dawn's WaitAny fails only for a timed wait without TimedWaitAny, more futures than timedWaitAnyMaxCount
+            // or a wait across several queues (Instance.cpp APIWaitAny, EventManager.cpp WaitAny), none of which a
+            // wait on one future can meet. Returning would leave the callback registered with the caller's state,
+            // which is about to go out of scope.
+            if (wgpuInstanceWaitAny(instance, 1, &wait, UINT64_MAX) == WGPUWaitStatus_Error)
+            {
+                std::fputs("VRI WebGPU: wgpuInstanceWaitAny failed on a single future\n", stderr);
+                std::abort();
+            }
         }
 #endif
     }
@@ -92,5 +104,18 @@ namespace vri::wgpu
         const WGPUFuture future = wgpuQueueOnSubmittedWorkDone(queue, callback);
         WaitFor(instance, future, [&] { return completion.done; });
         return completion.status;
+    }
+
+    // Before a swap chain is resized or destroyed, or a device is destroyed: natively waits until the queue is idle;
+    // in the browser yields to the event loop once, as it did before the move to Dawn, when it can yield at all.
+    inline void SettleQueue(WGPUInstance instance, WGPUQueue queue)
+    {
+#if defined(__EMSCRIPTEN__)
+        (void)queue;
+        if (CanWait())
+            PumpInstance(instance);
+#else
+        WaitQueueIdle(instance, queue);
+#endif
     }
 } // namespace vri::wgpu
