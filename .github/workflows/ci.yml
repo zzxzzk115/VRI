@@ -96,7 +96,9 @@ jobs:
           if (-not (Test-Path $icd)) { throw "$icd is not in the archive" }
           Get-Content $icd
           $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
-          if (-not (Test-Path $drivers)) { New-Item -Path $drivers | Out-Null }
+          # The runner has no HKLM\SOFTWARE\Khronos key; -Force creates the missing parents. It runs only when the key
+          # is absent, so it never replaces an existing key's values.
+          if (-not (Test-Path $drivers)) { New-Item -Path $drivers -Force | Out-Null }
           New-ItemProperty -Path $drivers -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
           Get-ItemProperty -Path $drivers
           'VRI_TEST_REQUIRE_VULKAN=1' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -143,19 +145,21 @@ jobs:
           --backend=vulkan,opengl --frames=3
           --only=triangle,cube,computeshader,offscreen
 
-      # Vulkan must come up on lavapipe: with VRI_TEST_REQUIRE_VULKAN=1 this test fails, rather than skips, when no
-      # Vulkan device can be created, and the step fails if the loader found no driver.
+      # Vulkan must come up on lavapipe: with VRI_TEST_REQUIRE_VULKAN=1 the triangle test fails, rather than skips,
+      # when no Vulkan device can be created. The native-API test prints the adapter, which must be llvmpipe.
       - name: Check that Vulkan runs on lavapipe (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $output = xmake run vri-tests '-tc=Vulkan: render a triangle offscreen and read back the center pixel' 2>&1
+          $tests  = 'Vulkan: render a triangle offscreen and read back the center pixel,Vulkan: the device reports Vulkan as its native API'
+          $output = xmake run vri-tests "-tc=$tests" 2>&1
           $status = $LASTEXITCODE
           $output
-          if ($status -ne 0) { throw "the Vulkan triangle test failed ($status)" }
+          if ($status -ne 0) { throw "the Vulkan checks failed ($status)" }
           if ($output -match 'Vulkan unavailable|Vulkan device unavailable|no compatible Vulkan driver') {
             throw 'Vulkan did not come up'
           }
+          if (-not ($output -match 'Vulkan adapter: llvmpipe')) { throw 'the Vulkan adapter is not llvmpipe' }
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
