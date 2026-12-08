@@ -72,6 +72,35 @@ jobs:
           echo "VRI_TEST_REQUIRE_VULKAN=1" >> "$GITHUB_ENV"
           cat "${icds[0]}"
 
+      # Windows has no software Vulkan driver of its own. This installs Mesa's lavapipe, the driver Linux uses, from
+      # pal1000/mesa-dist-win release 26.3.1 (https://github.com/pal1000/mesa-dist-win, MIT; Mesa itself is mostly MIT,
+      # https://docs.mesa3d.org/license.html), pinned by URL and SHA-256 (GitHub's digest of the release asset). Only
+      # lavapipe's ICD is registered, under HKLM\SOFTWARE\Khronos\Vulkan\Drivers: Actions runs steps elevated, and the
+      # Vulkan loader ignores VK_DRIVER_FILES and VK_ICD_FILENAMES in an elevated process (Vulkan-Loader
+      # docs/LoaderDriverInterface.md, "Exception for Elevated Privileges").
+      - name: Install lavapipe (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url     = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z'
+          $sha256  = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+          $archive = Join-Path $env:RUNNER_TEMP 'mesa3d-26.3.1-release-msvc.7z'
+          $dir     = Join-Path $env:RUNNER_TEMP 'mesa3d-26.3.1'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $sha256) { throw "mesa3d-26.3.1-release-msvc.7z has SHA-256 $actual, expected $sha256" }
+          7z l $archive | Select-String 'lvp'
+          7z x $archive "-o$dir" -y | Out-Null
+          $icd = Join-Path $dir 'x64\lvp_icd.x86_64.json'
+          if (-not (Test-Path $icd)) { throw "$icd is not in the archive" }
+          Get-Content $icd
+          $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          if (-not (Test-Path $drivers)) { New-Item -Path $drivers | Out-Null }
+          New-ItemProperty -Path $drivers -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
+          Get-ItemProperty -Path $drivers
+          'VRI_TEST_REQUIRE_VULKAN=1' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
 
@@ -113,6 +142,20 @@ jobs:
           xvfb-run -a xmake examples
           --backend=vulkan,opengl --frames=3
           --only=triangle,cube,computeshader,offscreen
+
+      # Vulkan must come up on lavapipe: with VRI_TEST_REQUIRE_VULKAN=1 this test fails, rather than skips, when no
+      # Vulkan device can be created, and the step fails if the loader found no driver.
+      - name: Check that Vulkan runs on lavapipe (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $output = xmake run vri-tests '-tc=Vulkan: render a triangle offscreen and read back the center pixel' 2>&1
+          $status = $LASTEXITCODE
+          $output
+          if ($status -ne 0) { throw "the Vulkan triangle test failed ($status)" }
+          if ($output -match 'Vulkan unavailable|Vulkan device unavailable|no compatible Vulkan driver') {
+            throw 'Vulkan did not come up'
+          }
 
       - name: Test (Windows)
         if: runner.os == 'Windows'
