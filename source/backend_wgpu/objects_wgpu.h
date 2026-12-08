@@ -21,6 +21,8 @@ namespace vri::wgpu
         std::vector<std::pair<FenceWGPU*, uint64_t>> signals;
         WGPUQueueWorkDoneStatus                      status = WGPUQueueWorkDoneStatus_Error;
         std::atomic<bool>                            done {false};
+        // The queue work-done callback's future, which a fence wait waits on.
+        WGPUFuture future = {};
     };
 
     // Completion records a queue makes when it is created, and the signal fences each holds, so that ordinary use
@@ -198,15 +200,6 @@ namespace vri::wgpu
         uint64_t              submittedValue;
         std::atomic<bool>     failed {false};
     };
-
-    struct QueryPoolWGPU
-    {
-        DeviceWGPU*  device;
-        WGPUQuerySet querySet;
-        WGPUBuffer   resolveBuffer; // QUERY_RESOLVE|COPY_SRC scratch; results land here then copy to the app buffer
-        uint32_t     count;
-    };
-    inline VriQueryPool* ToHandle(QueryPoolWGPU* q) { return reinterpret_cast<VriQueryPool*>(q); }
 
     inline VriQueue*            ToHandle(QueueWGPU* q) { return reinterpret_cast<VriQueue*>(q); }
     inline VriCommandAllocator* ToHandle(CommandAllocatorWGPU* a) { return reinterpret_cast<VriCommandAllocator*>(a); }

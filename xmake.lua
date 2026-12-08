@@ -73,6 +73,15 @@ option("vri_backend_wgpu")
     set_showmenu(true)
     set_description("Enable the WebGPU backend")
     on_check(function (option) if is_plat("wasm") then option:enable(true) end end)
+    -- webgpu-sdk's Dawn is a static library for the static CRT only (webgpu_dawn.lib for MT, webgpu_dawnd.lib for
+    -- MTd), so a DLL-CRT program cannot link it.
+    after_check(function (option)
+        local runtimes = get_config("runtimes") or ""
+        if option:enabled() and is_plat("windows") and runtimes:startswith("MD") then
+            raise("--runtimes=%s cannot be used with the WebGPU backend: webgpu-sdk's Dawn library is built for "
+                  .. "the static CRT (MT, MTd) only; pass --vri_backend_wgpu=n or use MT / MTd", runtimes)
+        end
+    end)
 option_end()
 
 option("vri_backend_gl")

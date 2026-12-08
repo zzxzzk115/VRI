@@ -5,7 +5,7 @@
 #include "device_wgpu.h"
 #include "objects_wgpu.h"
 
-#include "wgpu_native.h" // native-only polling and browser callback mode
+#include "events_wgpu.h"
 
 #include "core/resource_desc_checks.h"
 #include "core/synchronization.h"
@@ -401,8 +401,7 @@ namespace vri::wgpu
 
         void* MappedRange(WGPUBuffer buffer, WGPUMapMode mode, uint64_t offset, uint64_t range)
         {
-            // Dawn (emdawnwebgpu) requires the const accessor for read-mapped buffers;
-            // GetMappedRange asserts there. wgpu-native accepts either.
+            // Dawn requires the const accessor for read-mapped buffers.
             if (mode == WGPUMapMode_Read)
                 return const_cast<void*>(wgpuBufferGetConstMappedRange(buffer, offset, range));
             return wgpuBufferGetMappedRange(buffer, offset, range);
@@ -429,10 +428,10 @@ namespace vri::wgpu
             cb.mode                        = kCallbackMode;
             cb.callback                    = OnMap;
             cb.userdata1                   = &st;
-            wgpuBufferMapAsync(b->buffer, mode, offset, size ? size : WGPU_WHOLE_MAP_SIZE, cb);
-            for (int i = 0; i < 100000 && !st.done; ++i)
-                PollDevice(b->device->Device());
-            if (st.status != WGPUMapAsyncStatus_Success)
+            const WGPUFuture future =
+                wgpuBufferMapAsync(b->buffer, mode, offset, size ? size : WGPU_WHOLE_MAP_SIZE, cb);
+            WaitFor(b->device->Instance(), future, [&] { return st.done; });
+            if (!st.done || st.status != WGPUMapAsyncStatus_Success)
                 return nullptr;
             return MappedRange(b->buffer, mode, offset, size ? size : WGPU_WHOLE_MAP_SIZE);
         }
@@ -1260,12 +1259,39 @@ namespace vri::wgpu
         uint64_t VRI_CALL GetFenceValue(VriFence* fence)
         {
             FenceWGPU* f = Fen(fence);
-#if !defined(__EMSCRIPTEN__)
-            wgpuDevicePoll(f->device->Device(), false, nullptr);
-#endif
+            ProcessEvents(f->device->Instance());
             DrainCompletions(f->device->GetQueue(VriQueueType_Graphics));
             return f->value.load(std::memory_order_acquire);
         }
+
+#if !defined(__EMSCRIPTEN__)
+        // Waits until the submission that signals `f` with `value` or more has completed, or returns at once when no
+        // such submission is in flight.
+        void WaitForSignal(FenceWGPU* f, uint64_t value)
+        {
+            QueueWGPU* queue  = f->device->GetQueue(VriQueueType_Graphics);
+            WGPUFuture future = {};
+            {
+                std::lock_guard lock(queue->completionMutex);
+                for (const auto& completion : queue->completions)
+                {
+                    const bool signals = std::ranges::any_of(completion->signals, [&](const auto& signal) {
+                        return signal.first == f && signal.second >= value;
+                    });
+                    if (signals && !completion->done.load(std::memory_order_acquire))
+                    {
+                        future = completion->future;
+                        break;
+                    }
+                }
+            }
+            if (future.id == 0)
+                return;
+            WGPUFutureWaitInfo wait = {};
+            wait.future             = future;
+            wgpuInstanceWaitAny(f->device->Instance(), 1, &wait, UINT64_MAX);
+        }
+#endif
         VriResult VRI_CALL WaitForFence(VriFence* fence, uint64_t value, uint64_t timeoutNs)
         {
             if (!fence)
@@ -1291,7 +1317,7 @@ namespace vri::wgpu
                 emscripten_sleep(1);
 #else
                 if (timeoutNs == UINT64_MAX)
-                    wgpuDevicePoll(f->device->Device(), true, nullptr);
+                    WaitForSignal(f, value);
                 else
                     deadline.Pause();
 #endif
@@ -1887,9 +1913,7 @@ namespace vri::wgpu
                     return VriResult_InvalidArgument;
             }
             // Submit-only loops must retire completed signals without introducing a GPU wait.
-#if !defined(__EMSCRIPTEN__)
-            wgpuDevicePoll(q->device->Device(), false, nullptr);
-#endif
+            ProcessEvents(q->device->Instance());
             DrainCompletions(q);
             // Every logical queue is the one native queue, which runs submissions in submission order: a wait on a
             // value an earlier submission signals is already ordered on the GPU and needs no host wait. A value no
@@ -1928,6 +1952,7 @@ namespace vri::wgpu
                     pending->signals.clear();
                     pending->status = WGPUQueueWorkDoneStatus_Error;
                     pending->done.store(false, std::memory_order_relaxed);
+                    pending->future = {};
                 }
                 q->signalCapacity = (std::max)(q->signalCapacity, submit->signalFenceNum);
                 pending->signals.reserve(q->signalCapacity);
@@ -1953,19 +1978,15 @@ namespace vri::wgpu
                 WGPUQueueWorkDoneCallbackInfo callback {};
                 callback.mode      = kCallbackMode;
                 callback.userdata1 = completion;
-                callback.callback  = [](WGPUQueueWorkDoneStatus status,
-#if defined(__EMSCRIPTEN__)
-                                       WGPUStringView, // Dawn includes a diagnostic message; wgpu-native does not.
-#endif
-                                       void* user,
-                                       void*) {
+                callback.callback  = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* user, void*) {
                     // The queue owns this record until the host observes done. The
                     // callback never dereferences borrowed fence handles.
                     auto* result   = static_cast<SubmissionCompletionWGPU*>(user);
                     result->status = status;
                     result->done.store(true, std::memory_order_release);
                 };
-                wgpuQueueOnSubmittedWorkDone(q->queue, callback);
+                std::lock_guard lock(q->completionMutex);
+                completion->future = wgpuQueueOnSubmittedWorkDone(q->queue, callback);
             }
             return VriResult_Success;
         }
@@ -1979,35 +2000,13 @@ namespace vri::wgpu
                 Q(queue)->device->ReportError("QueueWaitIdle: waiting for the GPU in the browser needs -sASYNCIFY");
                 return VriResult_Unsupported;
             }
-            struct Completion
-            {
-                std::atomic<bool>       done {false};
-                WGPUQueueWorkDoneStatus status = WGPUQueueWorkDoneStatus_Error;
-            } completion;
-            WGPUQueueWorkDoneCallbackInfo callback {};
-            callback.mode      = kCallbackMode;
-            callback.userdata1 = &completion;
-            callback.callback  = [](WGPUQueueWorkDoneStatus status,
-#if defined(__EMSCRIPTEN__)
-                                   WGPUStringView, // Dawn includes a diagnostic message; wgpu-native does not.
-#endif
-                                   void* user,
-                                   void*) {
-                auto* result   = static_cast<Completion*>(user);
-                result->status = status;
-                result->done.store(true, std::memory_order_release);
-            };
-            QueueWGPU* q = Q(queue);
-            wgpuQueueOnSubmittedWorkDone(q->queue, callback);
-            while (!completion.done.load(std::memory_order_acquire) || !DrainCompletions(q))
-            {
-#if defined(__EMSCRIPTEN__)
-                emscripten_sleep(1);
-#else
-                wgpuDevicePoll(q->device->Device(), true, nullptr);
-#endif
-            }
-            return completion.status == WGPUQueueWorkDoneStatus_Success ? VriResult_Success : VriResult_DeviceLost;
+            QueueWGPU*                    q      = Q(queue);
+            const WGPUQueueWorkDoneStatus status = WaitQueueIdle(q->device->Instance(), q->queue);
+            // The earlier submissions have completed too, but waiting ran only this callback; run theirs and publish
+            // their fence values.
+            while (!DrainCompletions(q))
+                PumpInstance(q->device->Instance());
+            return status == WGPUQueueWorkDoneStatus_Success ? VriResult_Success : VriResult_DeviceLost;
         }
         VriResult VRI_CALL DeviceWaitIdle(VriDevice* device)
         {

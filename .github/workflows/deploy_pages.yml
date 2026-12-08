@@ -32,6 +32,9 @@ jobs:
 
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14
+        with:
+          # Pinned to the Emscripten CI tests with (ci.yml).
+          version: 7.0.1
 
       - name: Build wasm examples + assemble site
         run: bash scripts/build_site.sh

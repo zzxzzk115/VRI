@@ -65,7 +65,7 @@ target("vri")
     end
     if has_config("vri_backend_wgpu") then
         add_defines("VRI_BACKEND_WGPU")
-        -- public: wgpu_native must link into the final exe + its DLL on runtime PATH
+        -- public: Dawn is a static library, linked into the final program
         add_packages("webgpu-sdk", {public = true})
         add_files("backend_wgpu/**.cpp")
         add_includedirs("backend_wgpu", {public = false})

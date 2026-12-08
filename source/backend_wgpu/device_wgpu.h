@@ -1,4 +1,4 @@
-// device_wgpu.h - the WebGPU (wgpu-native) VriDevice implementation + factory.
+// device_wgpu.h - the WebGPU (Dawn natively, the browser's WebGPU on the web) VriDevice implementation + factory.
 #pragma once
 
 #include <webgpu/webgpu.h>
@@ -31,7 +31,6 @@ namespace vri::wgpu
         WGPUQueue            Queue() const { return m_queue; }
         QueueWGPU*           GetQueue(VriQueueType /*type*/) { return &m_queueObj; }
         const VriDeviceDesc& Desc() const { return m_desc; }
-        bool                 HasTimestamp() const { return m_hasTimestamp; }
         bool                 HasFloat32Filterable() const { return m_hasFloat32Filterable; }
 
 #if defined(__EMSCRIPTEN__)
@@ -47,6 +46,7 @@ namespace vri::wgpu
     private:
         static void OnAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView, void* ud1, void*);
         static void OnDevice(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView, void* ud1, void*);
+        void        RequestAdapter();
         void        RequestDevice();
         void        FinishInit(VriResult result);
         void        FillDeviceDesc();
@@ -59,8 +59,8 @@ namespace vri::wgpu
         QueueWGPU            m_queueObj             = {};
         VriDeviceDesc        m_desc                 = {};
         VriCallbackInterface m_callback             = {};
-        bool                 m_hasTimestamp         = false; // WGPUFeatureName_TimestampQuery granted at creation
         bool                 m_hasFloat32Filterable = false; // WGPUFeatureName_Float32Filterable granted at creation
+        size_t               m_backendIndex         = 0;     // natively: the kBackends entry being asked for
 
         // Held from InitAsync until the device callback, which the browser runs later.
         InitCallback             m_initDone     = nullptr;
