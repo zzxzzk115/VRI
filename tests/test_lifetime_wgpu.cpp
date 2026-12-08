@@ -3,6 +3,10 @@
 // vriDestroyDevice. A WebGPU object holds its device, and on Direct3D 12 Dawn's device holds the adapter's
 // ID3D12Device, which D3D12 hands out once per adapter and process; that device's reference count shows whether the
 // WebGPU device went away.
+//
+// The count covers the whole process: a Direct3D 12 device, or a WebGPU device that an earlier test case leaked, also
+// holds that ID3D12Device and fails this test, which then points here rather than at the leak. In the Windows test
+// process built without the Direct3D 12 backend (test_main.cpp) no Direct3D 12 device is created.
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
@@ -18,8 +22,9 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-    // The device of the adapter the WebGPU device runs on, matched by vendor and device ID. D3D12CreateDevice
-    // returns the existing device of that adapter if anything still holds one.
+    // The device of the adapter the WebGPU device runs on, matched by vendor and device ID: VriAdapterDesc carries no
+    // LUID, so on a machine with two adapters of the same model this takes the first. D3D12CreateDevice returns the
+    // existing device of that adapter if anything still holds one.
     ComPtr<ID3D12Device> AdapterDevice(uint32_t vendorId, uint32_t deviceId)
     {
         ComPtr<IDXGIFactory4> factory;
@@ -60,7 +65,7 @@ TEST_CASE("WebGPU: destroying the device releases every command buffer and uploa
     }
     const uint32_t vendorId = desc.adapter.vendorId;
     const uint32_t deviceId = desc.adapter.deviceId;
-    VriQueue* queue = nullptr;
+    VriQueue*      queue    = nullptr;
     REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
 
     // 5 RGBA8 texels make a 20-byte row, which WebGPU copies only from a 256-byte pitch, so every upload repacks

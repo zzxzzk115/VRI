@@ -12,7 +12,7 @@
 // WebGPU is skipped, with a message. Its desktop implementation, Dawn, is C++ linked statically into this binary, so
 // its allocations go through the same operator new and cannot be told apart from VRI's. Dawn itself allocates every
 // frame: measured on Windows (Direct3D 12, release), 62 to 65 allocations in a frame of Check, 81 to 92 in a frame of
-// CheckSubmissions, and 19280 in the 64 frames of CheckSubmissionsBeyondReserve.
+// CheckSubmissions, and 19280 in the 64 frames of CheckManySignalingSubmissions.
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
@@ -660,10 +660,8 @@ namespace
         vriDestroyDevice(dev);
     }
 
-    // More than WebGPU reserves when its queue is created (8 completion records of 4 signal fences each, see
-    // objects_wgpu.h): 12 signaling submissions per frame, one of them signaling 6 fences. WebGPU is skipped (see the
-    // top of this file); every backend run here allocates nothing.
-    void CheckSubmissionsBeyondReserve(VriGraphicsAPI api, const char* name)
+    // 12 signaling submissions per frame, one of them signaling 6 fences; after one warm-up frame, no allocation.
+    void CheckManySignalingSubmissions(VriGraphicsAPI api, const char* name)
     {
         VriDeviceCreationDesc dc = vriDefaultDeviceCreationDesc();
         dc.graphicsAPI           = api;
@@ -739,7 +737,7 @@ namespace
             t_counting = false;
             total += t_allocations;
         }
-        MESSAGE("[" << std::string(name) << "] allocations in 64 frames beyond the reserve: " << total);
+        MESSAGE("[" << std::string(name) << "] allocations in 64 frames of 12 signaling submissions: " << total);
         CHECK(total == 0);
 
         c.DeviceWaitIdle(dev);
@@ -793,10 +791,10 @@ TEST_CASE("Steady-state submissions make no heap allocation in VRI: several per 
     }
 }
 
-TEST_CASE("Submissions beyond WebGPU's reserve grow its pool once, not every frame")
+TEST_CASE("Many signaling submissions per frame make no heap allocation in VRI")
 {
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_Vulkan, "Vulkan");
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_D3D12, "D3D12");
-    CheckSubmissionsBeyondReserve(VriGraphicsAPI_OpenGL, "OpenGL");
+    CheckManySignalingSubmissions(VriGraphicsAPI_Vulkan, "Vulkan");
+    CheckManySignalingSubmissions(VriGraphicsAPI_D3D12, "D3D12");
+    CheckManySignalingSubmissions(VriGraphicsAPI_OpenGL, "OpenGL");
     SkipWebGPU();
 }
