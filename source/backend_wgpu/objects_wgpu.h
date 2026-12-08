@@ -48,9 +48,12 @@ namespace vri::wgpu
         std::vector<WGPUCommandBuffer> submitCommands;
     };
 
+    struct CommandBufferWGPU;
     struct CommandAllocatorWGPU
     {
         DeviceWGPU* device; // WebGPU has no command pool; thin wrapper
+        // The command buffers created from this allocator; VRI has no per-buffer destroy, so they are freed with it.
+        std::vector<CommandBufferWGPU*> buffers;
     };
 
     struct CommandBufferWGPU

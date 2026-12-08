@@ -280,12 +280,36 @@ namespace vri::wgpu
             return VriResult_Success;
         }
         void VRI_CALL ResetCommandAllocator(VriCommandAllocator*) {}
-        void VRI_CALL DestroyCommandAllocator(VriCommandAllocator* a) { delete CA(a); }
+        // Frees the allocator's command buffers with what they still hold. A leaked WebGPU object keeps its device,
+        // and Dawn's native device under it, alive.
+        void VRI_CALL DestroyCommandAllocator(VriCommandAllocator* allocator)
+        {
+            if (!allocator)
+                return;
+            CommandAllocatorWGPU* a = CA(allocator);
+            for (CommandBufferWGPU* c : a->buffers)
+            {
+                for (WGPUBuffer t : c->tempUploads)
+                    wgpuBufferRelease(t);
+                if (c->computePass)
+                    wgpuComputePassEncoderRelease(c->computePass);
+                if (c->pass)
+                    wgpuRenderPassEncoderRelease(c->pass);
+                if (c->encoder)
+                    wgpuCommandEncoderRelease(c->encoder);
+                if (c->finished)
+                    wgpuCommandBufferRelease(c->finished);
+                delete c;
+            }
+            delete a;
+        }
 
         VriResult VRI_CALL CreateCommandBuffer(VriCommandAllocator* allocator, VriCommandBuffer** out)
         {
-            *out = ToHandle(
-                new CommandBufferWGPU {CA(allocator)->device, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr});
+            CommandAllocatorWGPU* a = CA(allocator);
+            auto* buffer = new CommandBufferWGPU {a->device, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+            a->buffers.push_back(buffer);
+            *out = ToHandle(buffer);
             return VriResult_Success;
         }
 
