@@ -539,6 +539,53 @@ namespace
         return result;
     }
 
+    // Hand-written WGSL for the type matching: a structure named `material` and a member named `my_array` are neither
+    // a matrix nor an array, and `mat4x4f` is a matrix written with its predeclared alias.
+    constexpr char kNamesLikeMatrixAndArray[] = R"(requires immediate_address_space;
+struct material
+{
+    color : vec4<f32>,
+};
+struct Push
+{
+    tint : material,
+    my_array : vec4<f32>,
+};
+var<immediate> push : Push;
+
+@vertex
+fn vertexMain(@builtin(vertex_index) id : u32) -> @builtin(position) vec4<f32>
+{
+    let corner = vec2<f32>(f32((id << 1u) & 2u), f32(id & 2u));
+    return vec4<f32>(corner * 2.0 - 1.0 + push.my_array.xy, 0.0, 1.0);
+}
+
+@fragment
+fn fragmentMain() -> @location(0) vec4<f32>
+{
+    return push.tint.color;
+}
+)";
+    constexpr char kMatrixAlias[]             = R"(requires immediate_address_space;
+struct Push
+{
+    transform : mat4x4f,
+};
+var<immediate> push : Push;
+
+@vertex
+fn vertexMain(@builtin(vertex_index) id : u32) -> @builtin(position) vec4<f32>
+{
+    return push.transform * vec4<f32>(f32(id), 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fragmentMain() -> @location(0) vec4<f32>
+{
+    return vec4<f32>(1.0);
+}
+)";
+
     bool AnyContains(const std::vector<std::string>& messages, const char* text)
     {
         for (const std::string& m : messages)
@@ -580,18 +627,26 @@ TEST_CASE("WebGPU refuses push constants that immediate data cannot hold, and on
           VriResult_Unsupported);
     CHECK(AnyContains(messages.errors, "CreateGraphicsPipeline: the shader's push-constant block holds `array<"));
 
+    // A matrix written as mat4x4f, the predeclared alias.
+    messages.errors.clear();
+    CHECK(CreatePushPipeline(c, dev, 64, kMatrixAlias, sizeof(kMatrixAlias)) == VriResult_Unsupported);
+    CHECK(AnyContains(messages.errors, "CreateGraphicsPipeline: the shader's push-constant block holds `mat4x4f`"));
+
     // More bytes than immediate data holds, with a shader the check would otherwise accept.
     messages.errors.clear();
     CHECK(CreatePushPipeline(c, dev, 80, g_trianglePushColumnsWgsl, sizeof(g_trianglePushColumnsWgsl)) ==
           VriResult_Unsupported);
     CHECK(AnyContains(messages.errors, "the push-constant block is 80 bytes; WebGPU immediate data holds at most 64"));
 
-    // Controls: vectors only, and vectors pushed beside matrices in a constant buffer. Both are created, and WebGPU
+    // Controls: vectors only, vectors pushed beside matrices in a constant buffer, and a structure and a member whose
+    // names start like a matrix or an array type. All are created, and WebGPU
     // itself reports no error for them by the time the device is idle.
     messages.errors.clear();
     CHECK(CreatePushPipeline(c, dev, 64, g_trianglePushColumnsWgsl, sizeof(g_trianglePushColumnsWgsl)) ==
           VriResult_Success);
     CHECK(CreatePushPipeline(c, dev, 64, g_shadowDepthWgsl, sizeof(g_shadowDepthWgsl), true) == VriResult_Success);
+    CHECK(CreatePushPipeline(c, dev, 32, kNamesLikeMatrixAndArray, sizeof(kNamesLikeMatrixAndArray)) ==
+          VriResult_Success);
     c.DeviceWaitIdle(dev);
     for (const std::string& m : messages.errors)
         std::fprintf(stderr, "[pushtest] unexpected WebGPU error: %s\n", m.c_str());

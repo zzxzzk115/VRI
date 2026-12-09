@@ -128,12 +128,16 @@ namespace
     }
 } // namespace
 
-// WebGPU immediate data holds at most 64 bytes. Validation warns about a larger push-constant block on the other
-// backends too, where the layout is still created.
+// WebGPU immediate data holds at most 64 bytes. Validation warns about a larger push-constant block on every backend,
+// WebGPU included, and the layout is still created; WebGPU refuses pipelines with it later.
 TEST_CASE("VRI Validation warns about a push-constant block larger than WebGPU's 64 bytes")
 {
     int ran = 0;
-    for (const auto api : {VriGraphicsAPI_Vulkan, VriGraphicsAPI_D3D12, VriGraphicsAPI_OpenGL, VriGraphicsAPI_Metal})
+    for (const auto api : {VriGraphicsAPI_Vulkan,
+                           VriGraphicsAPI_D3D12,
+                           VriGraphicsAPI_OpenGL,
+                           VriGraphicsAPI_Metal,
+                           VriGraphicsAPI_WebGPU})
     {
         PushWarnings               warnings;
         const VriCallbackInterface cb {&warnings, OnPushWarning};

@@ -140,8 +140,10 @@ namespace vri::wgpu
 
         // WebGPU immediate data holds only scalars, vectors and structures of them. Slang declares a push-constant
         // block as `var<immediate> name : Type;` and lowers a matrix to a structure holding an array, so finding an
-        // `array<` or a `mat` anywhere in that type's tree is enough. Returns the offending member's type, or an empty
-        // string when the type is allowed (or the shader has no immediate data).
+        // array or a matrix type anywhere in that type's tree is enough. Types are matched by their whole identifier
+        // (`array`, `mat4x4`, `mat4x4f`, ...), never by prefix, so a structure named `material` or `my_array` is
+        // allowed. Returns the offending member's type, or an empty string when the type is allowed (or the shader has
+        // no immediate data).
         std::string_view TrimWgsl(std::string_view s)
         {
             while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
@@ -151,10 +153,31 @@ namespace vri::wgpu
             return s;
         }
 
+        bool IsWgslIdentifierChar(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        }
+
+        // matCxR, matCxRf and matCxRh with C and R from 2 to 4: the WGSL matrix types and their predeclared aliases.
+        bool IsWgslMatrixTypeName(std::string_view name)
+        {
+            if (name.size() != 6 && name.size() != 7)
+                return false;
+            if (!name.starts_with("mat") || name[4] != 'x')
+                return false;
+            if (name[3] < '2' || name[3] > '4' || name[5] < '2' || name[5] > '4')
+                return false;
+            return name.size() == 6 || name[6] == 'f' || name[6] == 'h';
+        }
+
         std::string_view ForbiddenImmediateType(std::string_view wgsl, std::string_view type, int depth)
         {
-            type = TrimWgsl(type);
-            if (type.starts_with("array<") || type.starts_with("mat"))
+            type                 = TrimWgsl(type);
+            size_t identifierEnd = 0;
+            while (identifierEnd < type.size() && IsWgslIdentifierChar(type[identifierEnd]))
+                ++identifierEnd;
+            const std::string_view identifier = type.substr(0, identifierEnd);
+            if (identifier == "array" || IsWgslMatrixTypeName(identifier))
                 return type;
             if (depth > 16) // deeper than any structure Slang emits; refuse rather than recurse forever
                 return type;
