@@ -3,8 +3,20 @@
 // The pipeline's stencil state keeps only fragments where stencil != 1 (compareOp NotEqual, ref 1,
 // writeMask 0), i.e. the rim that the enlarged object covers beyond the body the FILL pass stamped.
 // Depth test is off (pipeline state) so the outline is never hidden by the object it surrounds.
-struct Push { float4x4 model; };
+// The model matrix is pushed as its four rows: WebGPU immediate data holds no matrices or arrays.
+struct Push
+{
+    float4 modelRow0;
+    float4 modelRow1;
+    float4 modelRow2;
+    float4 modelRow3;
+};
 [[vk::push_constant]] ConstantBuffer<Push> pc;
+
+float4x4 pushedModel()
+{
+    return float4x4(pc.modelRow0, pc.modelRow1, pc.modelRow2, pc.modelRow3);
+}
 
 struct Scene
 {
@@ -28,7 +40,7 @@ struct VSOutput
 VSOutput vertexMain(VSInput i)
 {
     VSOutput o;
-    o.position = mul(u.viewProj, mul(pc.model, float4(i.position, 1.0)));
+    o.position = mul(u.viewProj, mul(pushedModel(), float4(i.position, 1.0)));
     return o;
 }
 

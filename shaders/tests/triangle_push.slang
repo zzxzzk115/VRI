@@ -2,7 +2,9 @@
 // matrix-in-push-constant path: Slang lowers a matrix inside a constant block to a
 // _MatrixStorage wrapper struct, so a backend that emulates push constants by setting
 // each member by name (OpenGL) must descend into that wrapper. If it doesn't, `mvp`
-// stays zero, every vertex collapses to the origin, and nothing is drawn.
+// stays zero, every vertex collapses to the origin, and nothing is drawn. WebGPU immediate
+// data holds no matrices, so there this shader is what a pipeline must refuse;
+// triangle_push_columns.slang is the form every backend runs.
 struct Push
 {
     // column_major forces Slang to emit the _MatrixStorage_..._ColMajor wrapper (matches

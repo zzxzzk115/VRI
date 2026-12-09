@@ -91,7 +91,7 @@ How each feature is supported on each backend:
 | 1D textures | ✅ | ✅ | ✅ | ✅ | ⬜ | ❌ | ❌ |
 | Multisample array textures | ✅ | ✅ | ✅ | ❌ | ⬜ | ❌ | ⬜ |
 | Compute shaders | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Push constants | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 |
+| Push constants | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 |
 | Bindless / descriptor indexing | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Geometry shaders | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Tessellation | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |

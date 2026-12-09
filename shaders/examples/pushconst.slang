@@ -1,7 +1,7 @@
 // Push-constant probe/example: a fullscreen triangle whose color comes entirely from a
 // push constant. Used by the push-constant cross-backend test + examples/pushconstants.
 // Slang lowers [[vk::push_constant]] per target (SPIR-V PushConstant block, an HLSL cbuffer,
-// a WGSL uniform); the VRI backends route CmdSetConstants data to wherever it lands.
+// WGSL immediate data); the VRI backends route CmdSetConstants data to wherever it lands.
 struct PushData
 {
     float4 color;

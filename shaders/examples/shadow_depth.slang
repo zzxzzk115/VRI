@@ -3,8 +3,20 @@
 // the vertex stage applies lightViewProj * model, and the fragment stage is empty so the pipeline
 // writes only depth (colorNum == 0) on every backend. Matrices are uploaded transposed and
 // combined with mul(M, v) (same convention as cube.slang).
-struct Push { float4x4 model; };
+// The model matrix is pushed as its four rows: WebGPU immediate data holds no matrices or arrays.
+struct Push
+{
+    float4 modelRow0;
+    float4 modelRow1;
+    float4 modelRow2;
+    float4 modelRow3;
+};
 [[vk::push_constant]] ConstantBuffer<Push> pc;
+
+float4x4 pushedModel()
+{
+    return float4x4(pc.modelRow0, pc.modelRow1, pc.modelRow2, pc.modelRow3);
+}
 
 struct Scene
 {
@@ -24,7 +36,7 @@ struct VSInput
 [shader("vertex")]
 float4 vertexMain(VSInput i) : SV_Position
 {
-    return mul(u.lightViewProj, mul(pc.model, float4(i.position, 1.0)));
+    return mul(u.lightViewProj, mul(pushedModel(), float4(i.position, 1.0)));
 }
 
 [shader("fragment")]

@@ -1,6 +1,6 @@
 // Cross-backend push-constant MATRIX parity. A triangle is transformed by a column-major
 // float4x4 (Slang's / glm's default) carried in a PUSH CONSTANT, drawn into a 64x64
-// offscreen target and read back. Vulkan / D3D12 / WebGPU upload the push blob as raw
+// offscreen target and read back. Vulkan / D3D12 / Metal upload the push blob as raw
 // bytes and get it right; OpenGL has no push constants and emulates them by handing each
 // matrix member to glUniformMatrix - which needs the correct transpose flag. Because
 // SPIRV-Cross emits the same `v * M` GLSL for a matrix regardless of storage, a column-
@@ -14,17 +14,28 @@
 //   - a large +x translation -> the triangle is pushed fully off-screen (center clears).
 // A transposed matrix keeps identity looking fine but loses the translation, failing the
 // second case on the affected backend only.
+//
+// WebGPU passes push constants as immediate data, which holds no matrices or arrays. The same transform is
+// therefore also pushed as four float4 columns (triangle_push_columns.slang), the form every backend runs; the
+// float4x4 form runs everywhere but WebGPU, which must refuse it with a reason.
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
+#include <vector>
 
-#include "shaders/tests/triangle_push_spv.h"  // g_trianglePushSpv  (Vulkan + OpenGL via SPIRV-Cross)
-#include "shaders/tests/triangle_push_wgsl.h" // g_trianglePushWgsl (WebGPU)
+#include "shaders/examples/shadow_depth_wgsl.h"       // g_shadowDepthWgsl: matrices in a uniform, rows pushed
+#include "shaders/tests/push_nested_array_wgsl.h"     // g_pushNestedArrayWgsl (WebGPU must refuse it)
+#include "shaders/tests/triangle_push_columns_spv.h"  // g_trianglePushColumnsSpv (Vulkan, OpenGL, Metal)
+#include "shaders/tests/triangle_push_columns_wgsl.h" // g_trianglePushColumnsWgsl (WebGPU)
+#include "shaders/tests/triangle_push_spv.h"          // g_trianglePushSpv  (Vulkan + OpenGL via SPIRV-Cross)
+#include "shaders/tests/triangle_push_wgsl.h"         // g_trianglePushWgsl (WebGPU must refuse it)
 #if defined(_WIN32)
-#include "shaders/tests/triangle_push_dxbc.h" // g_trianglePushDxbcVS + g_trianglePushDxbcPS (D3D12)
+#include "shaders/tests/triangle_push_columns_dxbc.h" // g_trianglePushColumnsDxbcVS / PS (D3D12)
+#include "shaders/tests/triangle_push_dxbc.h"         // g_trianglePushDxbcVS + g_trianglePushDxbcPS (D3D12)
 #endif
 
 namespace
@@ -56,7 +67,8 @@ namespace
                  size_t         psSize,
                  const Mat4&    mvp,
                  bool&          ran,
-                 bool           partial = false)
+                 bool           partial      = false,
+                 bool           beforePasses = false)
     {
         ran                       = false;
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
@@ -176,14 +188,40 @@ namespace
         att.renderArea.width  = kW;
         att.renderArea.height = kH;
         att.layerNum          = 1;
+        if (beforePasses)
+        {
+            // The constants are set before any pass, a first pass only clears, and the draw is in a second pass: the
+            // constants must outlive pass boundaries (WebGPU clears immediate data whenever a pass begins). The
+            // pipeline is bound first because OpenGL sets constants on the bound pipeline's program.
+            c.CmdSetPipeline(cmd, pipeline);
+            c.CmdSetPipelineLayout(cmd, layout);
+            c.CmdSetConstants(cmd, 0, mvp.m, sizeof(mvp.m));
+            c.CmdBeginRendering(cmd, &att);
+            c.CmdEndRendering(cmd);
+            VriTextureBarrierDesc tb {};
+            tb.texture       = color;
+            tb.before.access = VriAccess_ColorAttachmentWrite;
+            tb.before.layout = VriLayout_ColorAttachment;
+            tb.before.stages = VriPipelineStage_ColorAttachmentOutput;
+            tb.after         = tb.before;
+            tb.aspect        = VriImageAspect_Color;
+            VriBarrierGroupDesc g {};
+            g.textures   = &tb;
+            g.textureNum = 1;
+            c.CmdBarrier(cmd, &g);
+            rt.loadOp = VriAttachmentLoadOp_Load;
+        }
         c.CmdBeginRendering(cmd, &att);
         VriViewport vp {0, 0, static_cast<float>(kW), static_cast<float>(kH), 0, 1};
         c.CmdSetViewports(cmd, &vp, 1);
         VriRect sc {0, 0, kW, kH};
         c.CmdSetScissors(cmd, &sc, 1);
         c.CmdSetPipeline(cmd, pipeline);
-        c.CmdSetPipelineLayout(cmd, layout); // Vulkan/D3D12 push constants target the bound layout
-        c.CmdSetConstants(cmd, 0, mvp.m, sizeof(mvp.m));
+        if (!beforePasses)
+        {
+            c.CmdSetPipelineLayout(cmd, layout); // Vulkan/D3D12 push constants target the bound layout
+            c.CmdSetConstants(cmd, 0, mvp.m, sizeof(mvp.m));
+        }
         if (partial)
         {
             // Updating the first column must retain the translation in the last column,
@@ -254,17 +292,18 @@ namespace
                       size_t         vsN,
                       const void*    ps,
                       size_t         psN,
-                      bool           partial = false)
+                      bool           partial      = false,
+                      bool           beforePasses = false)
     {
         bool       ran     = false;
-        const bool covered = RunPush(api, vs, vsN, ps, psN, Identity(), ran, partial);
+        const bool covered = RunPush(api, vs, vsN, ps, psN, Identity(), ran, partial, beforePasses);
         if (!ran)
         {
             std::fprintf(stderr, "[pushtest] %s: unavailable (skipped)\n", name);
             return;
         }
         bool       ran2       = false;
-        const bool coveredOff = RunPush(api, vs, vsN, ps, psN, TranslateX(2.0f), ran2, partial);
+        const bool coveredOff = RunPush(api, vs, vsN, ps, psN, TranslateX(2.0f), ran2, partial, beforePasses);
         std::fprintf(stderr,
                      "[pushtest] %s: identity covered=%d (want 1), translated coveredOff=%d (want 0)\n",
                      name,
@@ -277,7 +316,45 @@ namespace
     }
 } // namespace
 
-TEST_CASE("push-constant matrix parity: a float4x4 transform reaches the shader on each backend")
+TEST_CASE("push-constant parity: a transform pushed as four float4 columns reaches the shader on each backend")
+{
+    CheckBackend("Metal columns",
+                 VriGraphicsAPI_Metal,
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv),
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv));
+    CheckBackend("Vulkan columns",
+                 VriGraphicsAPI_Vulkan,
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv),
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv));
+    CheckBackend("OpenGL columns",
+                 VriGraphicsAPI_OpenGL,
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv),
+                 g_trianglePushColumnsSpv,
+                 sizeof(g_trianglePushColumnsSpv));
+    CheckBackend("WebGPU columns",
+                 VriGraphicsAPI_WebGPU,
+                 g_trianglePushColumnsWgsl,
+                 sizeof(g_trianglePushColumnsWgsl),
+                 g_trianglePushColumnsWgsl,
+                 sizeof(g_trianglePushColumnsWgsl));
+#if defined(_WIN32)
+    CheckBackend("D3D12 columns",
+                 VriGraphicsAPI_D3D12,
+                 g_trianglePushColumnsDxbcVS,
+                 sizeof(g_trianglePushColumnsDxbcVS),
+                 g_trianglePushColumnsDxbcPS,
+                 sizeof(g_trianglePushColumnsDxbcPS));
+#endif
+}
+
+// WebGPU immediate data holds no matrices, so this case leaves WebGPU out; the case below checks that WebGPU refuses
+// the shader.
+TEST_CASE("push-constant matrix parity: a float4x4 transform reaches the shader on each backend but WebGPU")
 {
     CheckBackend("Metal",
                  VriGraphicsAPI_Metal,
@@ -297,12 +374,6 @@ TEST_CASE("push-constant matrix parity: a float4x4 transform reaches the shader 
                  sizeof(g_trianglePushSpv),
                  g_trianglePushSpv,
                  sizeof(g_trianglePushSpv));
-    CheckBackend("WebGPU",
-                 VriGraphicsAPI_WebGPU,
-                 g_trianglePushWgsl,
-                 sizeof(g_trianglePushWgsl),
-                 g_trianglePushWgsl,
-                 sizeof(g_trianglePushWgsl));
 #if defined(_WIN32)
     CheckBackend("D3D12",
                  VriGraphicsAPI_D3D12,
@@ -322,4 +393,209 @@ TEST_CASE("Metal partial push constants preserve untouched matrix columns")
                  g_trianglePushSpv,
                  sizeof(g_trianglePushSpv),
                  true);
+}
+
+// Constants set before any pass must reach a draw in a later pass. WebGPU clears immediate data whenever a pass begins,
+// so its backend sets the block again at the start of each pass.
+TEST_CASE("push constants set before the passes reach a draw in a later pass on each backend")
+{
+    const struct
+    {
+        const char*    name;
+        VriGraphicsAPI api;
+        const void*    vs;
+        size_t         vsSize;
+        const void*    ps;
+        size_t         psSize;
+    } backends[] = {
+        {"Metal before passes",
+         VriGraphicsAPI_Metal,
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv),
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv)},
+        {"Vulkan before passes",
+         VriGraphicsAPI_Vulkan,
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv),
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv)},
+        {"OpenGL before passes",
+         VriGraphicsAPI_OpenGL,
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv),
+         g_trianglePushColumnsSpv,
+         sizeof(g_trianglePushColumnsSpv)},
+        {"WebGPU before passes",
+         VriGraphicsAPI_WebGPU,
+         g_trianglePushColumnsWgsl,
+         sizeof(g_trianglePushColumnsWgsl),
+         g_trianglePushColumnsWgsl,
+         sizeof(g_trianglePushColumnsWgsl)},
+#if defined(_WIN32)
+        {"D3D12 before passes",
+         VriGraphicsAPI_D3D12,
+         g_trianglePushColumnsDxbcVS,
+         sizeof(g_trianglePushColumnsDxbcVS),
+         g_trianglePushColumnsDxbcPS,
+         sizeof(g_trianglePushColumnsDxbcPS)},
+#endif
+    };
+    for (const auto& b : backends)
+        CheckBackend(b.name, b.api, b.vs, b.vsSize, b.ps, b.psSize, false, true);
+}
+
+namespace
+{
+    struct Messages
+    {
+        std::vector<std::string> errors;
+    };
+
+    void VRI_CALL CollectErrors(void* userArg, VriMessageSeverity severity, const char* message)
+    {
+        if (severity == VriMessageSeverity_Error)
+            static_cast<Messages*>(userArg)->errors.emplace_back(message);
+    }
+
+    // Creates a WebGPU pipeline whose layout pushes `pushSize` bytes and destroys it again; returns what
+    // CreateGraphicsPipeline returned. `wgsl` holds vertexMain and fragmentMain. With `sceneLayout`, the layout and
+    // pipeline are the ones of shadow_depth.slang: a constant buffer in set 0, two float3 attributes, depth only.
+    VriResult CreatePushPipeline(const VriCoreInterface& c,
+                                 VriDevice*              dev,
+                                 uint32_t                pushSize,
+                                 const char*             wgsl,
+                                 size_t                  wgslSize,
+                                 bool                    sceneLayout = false)
+    {
+        VriPushConstantDesc pcd {};
+        pcd.size         = pushSize;
+        pcd.shaderStages = VriShaderStage_Vertex | VriShaderStage_Fragment;
+        VriDescriptorRangeDesc range {};
+        range.descriptorNum  = 1;
+        range.descriptorType = VriDescriptorType_ConstantBuffer;
+        range.shaderStages   = VriShaderStage_Vertex;
+        VriDescriptorSetDesc set {};
+        set.ranges   = &range;
+        set.rangeNum = 1;
+        VriPipelineLayoutDesc ld {};
+        ld.pushConstants          = &pcd;
+        ld.pushConstantNum        = 1;
+        ld.descriptorSets         = sceneLayout ? &set : nullptr;
+        ld.descriptorSetNum       = sceneLayout ? 1u : 0u;
+        VriPipelineLayout* layout = nullptr;
+        REQUIRE(c.CreatePipelineLayout(dev, &ld, &layout) == VriResult_Success);
+
+        VriShaderDesc sh[2] {};
+        sh[0].stage          = VriShaderStage_Vertex;
+        sh[0].bytecode       = wgsl;
+        sh[0].bytecodeSize   = wgslSize;
+        sh[0].entryPointName = "vertexMain";
+        sh[1].stage          = VriShaderStage_Fragment;
+        sh[1].bytecode       = wgsl;
+        sh[1].bytecodeSize   = wgslSize;
+        sh[1].entryPointName = "fragmentMain";
+
+        VriVertexAttributeDesc attrs[2] {};
+        attrs[0].format = VriFormat_RGB32_SFLOAT;
+        attrs[1].format = VriFormat_RGB32_SFLOAT;
+        attrs[1].offset = 12;
+        VriVertexStreamDesc stream {};
+        stream.stride   = 24;
+        stream.stepRate = VriVertexStepRate_PerVertex;
+        VriColorAttachmentDesc ca {};
+        ca.format         = VriFormat_RGBA8_UNORM;
+        ca.colorWriteMask = VriColorWrite_RGBA;
+
+        VriGraphicsPipelineDesc pd {};
+        pd.pipelineLayout          = layout;
+        pd.shaders                 = sh;
+        pd.shaderNum               = 2;
+        pd.inputAssembly.topology  = VriPrimitiveTopology_TriangleList;
+        pd.rasterization.cullMode  = VriCullMode_None;
+        pd.rasterization.lineWidth = 1.0f;
+        pd.multisample.sampleNum   = 1;
+        if (sceneLayout)
+        {
+            pd.vertexInput.attributes          = attrs;
+            pd.vertexInput.attributeNum        = 2;
+            pd.vertexInput.streams             = &stream;
+            pd.vertexInput.streamNum           = 1;
+            pd.depthStencil.depthTest          = VRI_TRUE;
+            pd.depthStencil.depthWrite         = VRI_TRUE;
+            pd.depthStencil.depthCompareOp     = VriCompareOp_Less;
+            pd.outputMerger.depthStencilFormat = VriFormat_D32_SFLOAT;
+        }
+        else
+        {
+            pd.outputMerger.colors   = &ca;
+            pd.outputMerger.colorNum = 1;
+        }
+        VriPipeline*    pipeline = nullptr;
+        const VriResult result   = c.CreateGraphicsPipeline(dev, &pd, &pipeline);
+        if (pipeline)
+            c.DestroyPipeline(pipeline);
+        c.DestroyPipelineLayout(layout);
+        return result;
+    }
+
+    bool AnyContains(const std::vector<std::string>& messages, const char* text)
+    {
+        for (const std::string& m : messages)
+        {
+            if (m.find(text) != std::string::npos)
+                return true;
+        }
+        return false;
+    }
+} // namespace
+
+// WebGPU passes push constants as immediate data: at most maxImmediateSize (64) bytes, and no matrices or arrays. A
+// pipeline outside those limits is refused with Unsupported and a reason; the controls make sure the check refuses
+// nothing else, including a shader with matrices outside its push-constant block.
+TEST_CASE("WebGPU refuses push constants that immediate data cannot hold, and only those")
+{
+    Messages                   messages;
+    const VriCallbackInterface callback {&messages, CollectErrors};
+    VriDeviceCreationDesc      dc = vriDefaultDeviceCreationDesc();
+    dc.graphicsAPI                = VriGraphicsAPI_WebGPU;
+    dc.callbackInterface          = &callback;
+    VriDevice* dev                = nullptr;
+    if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+    {
+        std::fprintf(stderr, "[pushtest] WebGPU: unavailable (skipped)\n");
+        return;
+    }
+    VriCoreInterface c {};
+    REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+
+    // A float4x4: Slang lowers it to a structure holding an array.
+    messages.errors.clear();
+    CHECK(CreatePushPipeline(c, dev, 64, g_trianglePushWgsl, sizeof(g_trianglePushWgsl)) == VriResult_Unsupported);
+    CHECK(AnyContains(messages.errors, "CreateGraphicsPipeline: the shader's push-constant block holds `array<"));
+
+    // An array inside a nested structure.
+    messages.errors.clear();
+    CHECK(CreatePushPipeline(c, dev, 48, g_pushNestedArrayWgsl, sizeof(g_pushNestedArrayWgsl)) ==
+          VriResult_Unsupported);
+    CHECK(AnyContains(messages.errors, "CreateGraphicsPipeline: the shader's push-constant block holds `array<"));
+
+    // More bytes than immediate data holds, with a shader the check would otherwise accept.
+    messages.errors.clear();
+    CHECK(CreatePushPipeline(c, dev, 80, g_trianglePushColumnsWgsl, sizeof(g_trianglePushColumnsWgsl)) ==
+          VriResult_Unsupported);
+    CHECK(AnyContains(messages.errors, "the push-constant block is 80 bytes; WebGPU immediate data holds at most 64"));
+
+    // Controls: vectors only, and vectors pushed beside matrices in a constant buffer. Both are created, and WebGPU
+    // itself reports no error for them by the time the device is idle.
+    messages.errors.clear();
+    CHECK(CreatePushPipeline(c, dev, 64, g_trianglePushColumnsWgsl, sizeof(g_trianglePushColumnsWgsl)) ==
+          VriResult_Success);
+    CHECK(CreatePushPipeline(c, dev, 64, g_shadowDepthWgsl, sizeof(g_shadowDepthWgsl), true) == VriResult_Success);
+    c.DeviceWaitIdle(dev);
+    for (const std::string& m : messages.errors)
+        std::fprintf(stderr, "[pushtest] unexpected WebGPU error: %s\n", m.c_str());
+    CHECK(messages.errors.empty());
+
+    vriDestroyDevice(dev);
 }

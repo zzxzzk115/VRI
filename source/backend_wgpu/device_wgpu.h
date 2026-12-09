@@ -32,6 +32,8 @@ namespace vri::wgpu
         QueueWGPU*           GetQueue(VriQueueType /*type*/) { return &m_queueObj; }
         const VriDeviceDesc& Desc() const { return m_desc; }
         bool                 HasFloat32Filterable() const { return m_hasFloat32Filterable; }
+        bool                 HasImmediates() const { return m_hasImmediates; }
+        uint32_t             MaxImmediateSize() const { return m_maxImmediateSize; }
 
 #if defined(__EMSCRIPTEN__)
         // Browser MapBufferAsync requests in flight; the device's destruction detaches them from it.
@@ -60,6 +62,8 @@ namespace vri::wgpu
         VriDeviceDesc        m_desc                 = {};
         VriCallbackInterface m_callback             = {};
         bool                 m_hasFloat32Filterable = false; // WGPUFeatureName_Float32Filterable granted at creation
+        bool                 m_hasImmediates        = false; // the WGSL language feature immediate_address_space
+        uint32_t             m_maxImmediateSize     = 0;     // the device limit maxImmediateSize
         size_t               m_backendIndex         = 0;     // natively: the kBackends entry being asked for
 
         // Held from InitAsync until the device callback, which the browser runs later.

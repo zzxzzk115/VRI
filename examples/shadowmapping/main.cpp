@@ -4,8 +4,8 @@
 // the light's clip space and reads the shadow map through a COMPARISON sampler (hardware PCF,
 // SampleCmpLevelZero) to decide lit vs. shadowed. This exercises three RHI features no other
 // example uses: comparison samplers, sampling a depth texture as a shader resource, and a
-// depth-only pass. Each object's model is a per-draw PUSH CONSTANT (the same call works on every
-// backend, including WebGPU, where it is emulated as a ring of dynamic-offset uniform slots).
+// depth-only pass. Each object's model is a per-draw PUSH CONSTANT, pushed as four rows because
+// WebGPU immediate data holds no matrices; the same call works on every backend.
 // All through the shared scaffolding in examples/common/example_app.h (VRI_API / ?backend force one).
 #include "../common/example_app.h"
 
@@ -211,7 +211,7 @@ int main(int, char**)
 
     // D3D12: push constants become root constants at a b# register; the UBO already takes b0, so
     // Slang puts the push-constant cbuffer at b1. VK/GL/WebGPU ignore baseRegister for push
-    // constants (byte offset / named / reserved group), so b1 is safe everywhere.
+    // constants (byte offset / named / immediate data), so b1 is safe everywhere.
     VriPushConstantDesc pc {};
     pc.baseRegister = 1;
     pc.size         = sizeof(Mat4);

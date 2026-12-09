@@ -36,14 +36,22 @@ namespace
         float px, py, pz;
         float nx, ny, nz;
     };
-    struct CameraUbo
-    {
-        Mat4 viewProj;
-    };
-    struct Push
+    // The occluder wall and the two spheres. Their model matrices and colors sit in the constant buffer, because WebGPU
+    // immediate data (push constants) holds at most 64 bytes and no matrices; a draw pushes only its object's index.
+    constexpr uint32_t kObjectNum = 3;
+    struct SceneObject
     {
         Mat4  model;
         float color[4];
+    };
+    struct CameraUbo
+    {
+        Mat4        viewProj;
+        SceneObject objects[kObjectNum];
+    };
+    struct Push
+    {
+        uint32_t object;
     };
 
     // sphere + occluder quad share one vertex/index buffer; these locate each mesh
@@ -238,19 +246,19 @@ int main(int, char**)
                      VriPipelineStage_VertexInput);
     app.EndUpload();
 
-    // ---- scene pipeline: CB@0 (viewProj) + push-constant model/color ----
+    // ---- scene pipeline: CB@0 (viewProj, objects) + push-constant object index ----
     VriDescriptorRangeDesc range {};
     range.baseRegister   = 0;
     range.descriptorNum  = 1;
     range.descriptorType = VriDescriptorType_ConstantBuffer;
-    range.shaderStages   = VriShaderStage_Vertex;
+    range.shaderStages   = VriShaderStage_Vertex | VriShaderStage_Fragment;
     VriDescriptorSetDesc setDesc {};
     setDesc.registerSpace = 0;
     setDesc.ranges        = &range;
     setDesc.rangeNum      = 1;
     // D3D12: push constants become root constants at a b# register; the UBO already takes b0, so
     // Slang puts the push-constant cbuffer at b1. VK/GL/WebGPU ignore baseRegister for push
-    // constants (byte offset / named / reserved group), so b1 is safe everywhere.
+    // constants (byte offset / named / immediate data), so b1 is safe everywhere.
     VriPushConstantDesc pcd {};
     pcd.baseRegister = 1;
     pcd.size         = sizeof(Push);
@@ -415,13 +423,6 @@ int main(int, char**)
             autoT += 0.5f * app.dt;
             occluderX = std::sin(autoT) * 1.6f;
         }
-        const float eye[3] = {0, 0.4f, 4.2f}, ctr[3] = {0, 0, 0}, up[3] = {0, 1, 0};
-        CameraUbo   u {};
-        u.viewProj =
-            Transpose(Mul(Perspective(0.85f, float(kWidth) / float(kHeight), 0.1f, 100.0f), LookAt(eye, ctr, up)));
-        std::memcpy(app.c.MapBuffer(ustg, 0, sizeof(CameraUbo)), &u, sizeof(CameraUbo));
-        app.c.UnmapBuffer(ustg);
-
         // The frame loop waits the fence each frame, so last frame's resolves are ready.
         if (frame > 1 && queriesRecorded)
         {
@@ -442,6 +443,34 @@ int main(int, char**)
             }
             resultsValid = true;
         }
+
+        const float eye[3] = {0, 0.4f, 4.2f}, ctr[3] = {0, 0, 0}, up[3] = {0, 1, 0};
+        CameraUbo   u {};
+        u.viewProj =
+            Transpose(Mul(Perspective(0.85f, float(kWidth) / float(kHeight), 0.1f, 100.0f), LookAt(eye, ctr, up)));
+        auto setObject = [&u](uint32_t index, const Mat4& model, float r, float g, float b) {
+            u.objects[index].model    = Transpose(model);
+            u.objects[index].color[0] = r;
+            u.objects[index].color[1] = g;
+            u.objects[index].color[2] = b;
+            u.objects[index].color[3] = 1.0f;
+        };
+        // object 0: the occluder wall
+        setObject(0, Mul(Translate(occluderX, 0.0f, 1.4f), Scale(0.9f)), 0.45f, 0.42f, 0.4f);
+        // objects 1 and 2: the spheres; a sphere that was hidden last frame renders red this frame
+        const float sx[2]           = {-0.9f, 0.9f};
+        const float baseColor[2][3] = {{0.3f, 0.85f, 0.45f}, {0.35f, 0.55f, 0.95f}};
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            const bool hidden = resultsValid && visibleSamples[i] == 0;
+            setObject(1 + i,
+                      Mul(Translate(sx[i], 0.0f, -0.6f), Scale(0.55f)),
+                      hidden ? 0.9f : baseColor[i][0],
+                      hidden ? 0.25f : baseColor[i][1],
+                      hidden ? 0.25f : baseColor[i][2]);
+        }
+        std::memcpy(app.c.MapBuffer(ustg, 0, sizeof(CameraUbo)), &u, sizeof(CameraUbo));
+        app.c.UnmapBuffer(ustg);
     };
 
     app.onGui = [=] {
@@ -495,7 +524,7 @@ int main(int, char**)
         ub.before.access = VriAccess_CopyDestinationWrite;
         ub.before.stages = VriPipelineStage_Transfer;
         ub.after.access  = VriAccess_ConstantBufferRead;
-        ub.after.stages  = VriPipelineStage_VertexShader;
+        ub.after.stages  = VriPipelineStage_VertexShader | VriPipelineStage_FragmentShader;
         VriBarrierGroupDesc ubg {};
         ubg.buffers   = &ub;
         ubg.bufferNum = 1;
@@ -563,13 +592,9 @@ int main(int, char**)
         c.CmdSetVertexBuffers(cmd, 0, &vb, 1);
         c.CmdSetIndexBuffer(cmd, ibuf, 0, VriIndexType_UInt16);
 
-        auto drawMesh = [&](const MeshRange& m, const Mat4& model, float r, float g, float b) {
+        auto drawMesh = [&](const MeshRange& m, uint32_t object) {
             Push pc {};
-            pc.model    = Transpose(model);
-            pc.color[0] = r;
-            pc.color[1] = g;
-            pc.color[2] = b;
-            pc.color[3] = 1.0f;
+            pc.object = object;
             c.CmdSetConstants(cmd, 0, &pc, sizeof(Push));
             VriDrawIndexedDesc di {};
             di.indexNum     = m.indexNum;
@@ -583,22 +608,14 @@ int main(int, char**)
             q.CmdBeginQuery(cmd, statsPool, 0);
 
         // occluder wall (front, depth-writes first)
-        drawMesh(quad, Mul(Translate(occluderX, 0.0f, 1.4f), Scale(0.9f)), 0.45f, 0.42f, 0.4f);
+        drawMesh(quad, 0);
 
-        // the two spheres behind it, each bracketed by an occlusion query;
-        // a sphere that was hidden last frame renders red this frame
-        const float sx[2]           = {-0.9f, 0.9f};
-        const float baseColor[2][3] = {{0.3f, 0.85f, 0.45f}, {0.35f, 0.55f, 0.95f}};
+        // the two spheres behind it, each bracketed by an occlusion query
         for (int i = 0; i < 2; ++i)
         {
-            const bool hidden = resultsValid && visibleSamples[i] == 0;
             if (occlPool)
                 q.CmdBeginQuery(cmd, occlPool, uint32_t(i));
-            drawMesh(sphere,
-                     Mul(Translate(sx[i], 0.0f, -0.6f), Scale(0.55f)),
-                     hidden ? 0.9f : baseColor[i][0],
-                     hidden ? 0.25f : baseColor[i][1],
-                     hidden ? 0.25f : baseColor[i][2]);
+            drawMesh(sphere, uint32_t(1 + i));
             if (occlPool)
                 q.CmdEndQuery(cmd, occlPool, uint32_t(i));
         }

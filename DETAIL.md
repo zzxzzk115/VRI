@@ -265,9 +265,31 @@ them on reset or destruction.
   distinct from ❌ (the API genuinely can't). Currently: **Metal** subgroup / wave operations
   (SIMD-group functions) and fragment-shader barycentrics (`[[barycentric_coord]]`) — these await
   Apple hardware to implement and verify.
-- **Push constants / bindless** are exposed uniformly: where the backend lacks the hardware feature,
-  VRI provides a transparent fallback (an emulated uniform path, or a texture-array path) that
-  produces the same result.
+- **Push constants** are one call, `CmdSetConstants`, on every backend, but each backend passes them its own way
+  and has its own size limit. VRI enforces only WebGPU's. With validation on (`enableValidation`),
+  `CreatePipelineLayout` warns on every backend about a block larger than 64 bytes, which WebGPU refuses, and
+  still creates the layout. Per backend:
+  - Vulkan: push constants, up to the device's `maxPushConstantsSize`; the specification requires at least 128
+    bytes, and 256 on Vulkan 1.4 (the Required Limits table in Vulkan-Docs `chapters/limits.adoc`).
+  - Direct3D 12: root constants. A root signature holds at most 64 DWORDs, and each constant costs one, shared with
+    the layout's other root parameters ([Root signature limits](https://learn.microsoft.com/en-us/windows/win32/direct3d12/root-signature-limits)).
+  - Metal: `setBytes` on the encoder.
+  - OpenGL, OpenGL ES and WebGL 2 have no push constants: VRI sets ordinary uniforms (🟡), within the context's
+    uniform limits.
+  - WebGPU: immediate data, set with `SetImmediates`. Slang declares the block as `var<immediate>` under
+    `requires immediate_address_space;`. Immediate data holds at most `maxImmediateSize` bytes, 64 in Dawn, and only
+    scalars, vectors and structures of them: no matrices and no arrays (Slang lowers a matrix to an array). Split a
+    matrix into vectors, as the shadow-mapping and stencil-outline examples do, or move it to a constant buffer, as
+    the queries example does. `CreateGraphicsPipeline` and `CreateComputePipeline` return `VriResult_Unsupported`,
+    and report the reason as an error message, for a block larger than `maxImmediateSize`, for a block holding a
+    matrix or an array, and when the WebGPU implementation lacks the WGSL language feature
+    `immediate_address_space`. WebGPU itself would report these only later, in the log. The device is still created
+    without that feature; only pipelines with push constants are refused. Chrome's release notes list the feature
+    for Chrome 149–150 ([New in WebGPU 149–150](https://developer.chrome.com/blog/new-in-webgpu-149-150)); no
+    browser was tested for it. WebGPU clears immediate data when a pass begins, so every pass VRI begins sets the
+    last block `CmdSetConstants` gave again.
+- **Bindless** is exposed uniformly: where the backend lacks the hardware feature, VRI provides a transparent
+  fallback (a texture-array path) that produces the same result.
 - **Ray tracing** is hardware-accelerated on Vulkan & Direct3D 12 (ray query *and* a full
   raygen/miss/hit pipeline, plus **acceleration-structure compaction** to shrink a built BLAS/TLAS
   to its exact size) and on Metal (inline ray query). On **WebGPU and OpenGL** — which have

@@ -20,6 +20,7 @@
 
 #include <cstdio>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -307,11 +308,28 @@ namespace vri::core
         {
             return DV(device)->core.CreateSampler(DV(device)->real, d, out);
         }
+        // WebGPU passes push constants as immediate data, which holds at most 64 bytes (maxImmediateSize in Dawn), and
+        // refuses a pipeline with a larger block. A warning on every backend, so a layout that works elsewhere is not
+        // first found to be too large on WebGPU. Pipeline layouts are not wrapped, so this is the one place that sees
+        // the size.
         VriResult VRI_CALL CreatePipelineLayout(VriDevice*                   device,
                                                 const VriPipelineLayoutDesc* d,
                                                 VriPipelineLayout**          out)
         {
-            return DV(device)->core.CreatePipelineLayout(DV(device)->real, d, out);
+            constexpr uint32_t kWebGpuPushConstantMaxSize = 64;
+            DeviceVal*         dv                         = DV(device);
+            uint32_t           pushSize                   = 0;
+            for (uint32_t i = 0; d && d->pushConstants && i < d->pushConstantNum; ++i)
+                pushSize = d->pushConstants[i].size > pushSize ? d->pushConstants[i].size : pushSize;
+            if (pushSize > kWebGpuPushConstantMaxSize)
+            {
+                const std::string message = "CreatePipelineLayout: the push-constant block is " +
+                                            std::to_string(pushSize) + " bytes; WebGPU immediate data holds at most " +
+                                            std::to_string(kWebGpuPushConstantMaxSize) +
+                                            " bytes, so a pipeline with this layout fails on WebGPU";
+                Msg(dv, VriMessageSeverity_Warning, message.c_str());
+            }
+            return dv->core.CreatePipelineLayout(dv->real, d, out);
         }
         VriResult VRI_CALL CreateGraphicsPipeline(VriDevice*                     device,
                                                   const VriGraphicsPipelineDesc* d,

@@ -70,9 +70,11 @@ namespace vri::wgpu
         std::vector<WGPUBuffer> tempUploads;
         // CmdBeginRendering's color attachments, refilled on each pass so a steady frame allocates nothing.
         std::vector<WGPURenderPassColorAttachment> colorAttachments;
-        // The push-constant bytes set so far. CmdSetConstants copies [0, size) in and writes the whole block,
-        // so a partial update leaves the rest as last set. Grows only.
+        // The push-constant block set so far: its first pushDataSize bytes (pushData only grows). WebGPU clears
+        // immediate data at the start of every pass, so each pass begins by setting the block again, and a partial
+        // CmdSetConstants keeps the rest as last set.
         std::vector<uint8_t> pushData;
+        uint32_t             pushDataSize;
     };
 
 #if defined(__EMSCRIPTEN__)
@@ -156,18 +158,13 @@ namespace vri::wgpu
         WGPUPipelineLayout                      layout;
         std::vector<WGPUBindGroupLayout>        bindGroupLayouts;
         std::vector<std::vector<RangeInfoWGPU>> setRanges; // [set][range]
-        // Push constants are emulated as a dynamic-offset uniform in a reserved bind group (group
-        // == descriptorSetNum). pushBuffer is a RING: each CmdSetConstants writes the next slot and
-        // binds it with a dynamic offset, so multiple per-draw push values in one pass each keep
-        // their own value (a single fixed binding would collapse to the last queue-written value).
-        // The buffer + bind group are created lazily in CmdSetConstants.
-        bool          hasPush       = false;
-        uint32_t      pushGroup     = 0;
-        uint32_t      pushSize      = 0;
-        uint32_t      pushStride    = 0; // per-slot stride (push size rounded up to the 256B dynamic-offset alignment)
-        uint32_t      pushCursor    = 0; // next ring slot (monotonic, wraps mod the slot count)
-        WGPUBuffer    pushBuffer    = nullptr;
-        WGPUBindGroup pushBindGroup = nullptr;
+        // The push-constant block as declared, in 4-byte units; 0 when the layout has none.
+        uint32_t pushSize = 0;
+        // The immediate data the layout reserves and every pass sets: pushSize rounded up to 16 bytes, capped at
+        // maxImmediateSize. WGSL rounds a structure's size up to its alignment, at most 16 for the scalars and vectors
+        // immediate data holds, so {uint2, uint} takes 16 bytes in WGSL where the other backends count 12, and Dawn
+        // refuses a pipeline whose shader needs more than the layout reserves. 0 when pushSize exceeds the limit.
+        uint32_t immediateSize = 0;
     };
 
     struct DescriptorSetWGPU
