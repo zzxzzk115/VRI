@@ -49,7 +49,7 @@ fn D_GGX_0( dotNH_0 : f32,  roughness_0 : f32) -> f32
     var a_0 : f32 = roughness_0 * roughness_0;
     var a2_0 : f32 = a_0 * a_0;
     var denom_0 : f32 = dotNH_0 * dotNH_0 * (a2_0 - 1.0f) + 1.0f;
-    return a2_0 / (3.14159274101257324f * denom_0 * denom_0);
+    return a2_0 / (3.1415927410125732f * denom_0 * denom_0);
 }
 
 fn G_SchlicksmithGGX_0( dotNL_0 : f32,  dotNV_0 : f32,  roughness_1 : f32) -> f32
@@ -62,7 +62,7 @@ fn G_SchlicksmithGGX_0( dotNL_0 : f32,  dotNV_0 : f32,  roughness_1 : f32) -> f3
 
 fn F_Schlick_0( cosTheta_0 : f32,  metallic_0 : f32,  baseColor_0 : vec3<f32>) -> vec3<f32>
 {
-    var F0_0 : vec3<f32> = mix(vec3<f32>(0.03999999910593033f, 0.03999999910593033f, 0.03999999910593033f), baseColor_0, vec3<f32>(metallic_0));
+    var F0_0 : vec3<f32> = mix(vec3<f32>(0.039999999105930328f, 0.039999999105930328f, 0.039999999105930328f), baseColor_0, vec3<f32>(metallic_0));
     return F0_0 + (vec3<f32>(1.0f) - F0_0) * vec3<f32>(pow(1.0f - cosTheta_0, 5.0f));
 }
 
@@ -73,7 +73,7 @@ fn BRDF_0( L_0 : vec3<f32>,  V_0 : vec3<f32>,  N_0 : vec3<f32>,  metallic_1 : f3
     var dotNH_1 : f32 = clamp(dot(N_0, normalize(V_0 + L_0)), 0.0f, 1.0f);
     const color_1 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 0.0f);
     var color_2 : vec3<f32>;
-    if(dotNL_1 > 0.0f)
+    if((dotNL_1 > 0.0f))
     {
         color_2 = vec3<f32>(D_GGX_0(dotNH_1, roughness_2)) * F_Schlick_0(dotNV_1, metallic_1, baseColor_1) * vec3<f32>(G_SchlicksmithGGX_0(dotNL_1, dotNV_1, max(0.05000000074505806f, roughness_2))) / vec3<f32>((4.0f * dotNL_1 * dotNV_1)) * vec3<f32>(dotNL_1);
     }
@@ -107,9 +107,9 @@ fn fragmentMain( _S3 : pixelInput_0, @builtin(position) position_2 : vec4<f32>) 
     const _S8 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 0.0f);
     var i_0 : i32 = i32(0);
     var Lo_0 : vec3<f32> = _S8;
-    for(;;)
+    loop
     {
-        if(i_0 < i32(4))
+        if((i_0 < i32(4)))
         {
         }
         else
@@ -120,7 +120,7 @@ fn fragmentMain( _S3 : pixelInput_0, @builtin(position) position_2 : vec4<f32>) 
         i_0 = i_0 + i32(1);
         Lo_0 = Lo_1;
     }
-    var _S9 : pixelOutput_0 = pixelOutput_0( vec4<f32>(pow(_S3.color_3 * vec3<f32>(0.01999999955296516f) + Lo_0, vec3<f32>(0.4544999897480011f, 0.4544999897480011f, 0.4544999897480011f)), 1.0f) );
+    var _S9 : pixelOutput_0 = pixelOutput_0( vec4<f32>(pow(_S3.color_3 * vec3<f32>(0.019999999552965164f) + Lo_0, vec3<f32>(0.4544999897480011f, 0.4544999897480011f, 0.4544999897480011f)), 1.0f) );
     return _S9;
 }
 

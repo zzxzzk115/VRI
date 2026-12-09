@@ -7,7 +7,7 @@ struct Params_std140_0
 };
 
 @binding(0) @group(0) var<uniform> uParams_0 : Params_std140_0;
-@binding(2) @group(0) var uTex_0 : array<texture_2d<f32>>;
+@binding(2) @group(0) var uTex_0 : binding_array<texture_2d<f32>>;
 
 @binding(1) @group(0) var uSmp_0 : sampler;
 

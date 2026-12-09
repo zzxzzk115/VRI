@@ -40,10 +40,10 @@ fn shadeLight_0( lightPos_0 : vec4<f32>,  lightCol_0 : vec4<f32>,  fragPos_0 : v
 {
     var toLight_0 : vec3<f32> = lightPos_0.xyz - fragPos_0;
     var dist_0 : f32 = length(toLight_0);
-    var L_0 : vec3<f32> = toLight_0 / vec3<f32>(max(dist_0, 0.00009999999747379f));
+    var L_0 : vec3<f32> = toLight_0 / vec3<f32>(max(dist_0, 9.9999997473787516e-05f));
     var _S3 : vec3<f32> = lightCol_0.xyz;
     var _S4 : vec3<f32> = vec3<f32>((lightCol_0.w / (dist_0 * dist_0 + 1.0f)));
-    return _S3 * albedoSpec_0.xyz * vec3<f32>(max(0.0f, dot(N_0, L_0))) * _S4 + _S3 * vec3<f32>(albedoSpec_0.w) * vec3<f32>(pow(max(0.0f, dot(reflect((vec3<f32>(0) - L_0), N_0), V_0)), 16.0f)) * _S4;
+    return _S3 * albedoSpec_0.xyz * vec3<f32>(max(0.0f, dot(N_0, L_0))) * _S4 + _S3 * vec3<f32>(albedoSpec_0.w) * vec3<f32>(pow(max(0.0f, dot(reflect(- L_0, N_0), V_0)), 16.0f)) * _S4;
 }
 
 struct pixelOutput_0
@@ -65,7 +65,7 @@ fn fragmentMain( _S5 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
     var debug_0 : i32 = uUbo_0.params_0.x;
     if(debug_0 == i32(1))
     {
-        var _S6 : pixelOutput_0 = pixelOutput_0( vec4<f32>(fragPos_1 * vec3<f32>(0.07999999821186066f) + vec3<f32>(0.5f), 1.0f) );
+        var _S6 : pixelOutput_0 = pixelOutput_0( vec4<f32>(fragPos_1 * vec3<f32>(0.079999998211860657f) + vec3<f32>(0.5f), 1.0f) );
         return _S6;
     }
     if(debug_0 == i32(2))

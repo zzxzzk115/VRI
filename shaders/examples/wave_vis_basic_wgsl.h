@@ -14,8 +14,8 @@ struct Params_std140_0
 
 fn Hue_0( h_0 : f32) -> vec3<f32>
 {
-    var _S1 : f32 = h_0 * 6.28319978713989258f;
-    return vec3<f32>(0.5f + 0.5f * sin(_S1), 0.5f + 0.5f * sin(_S1 + 2.09400010108947754f), 0.5f + 0.5f * sin(_S1 + 4.18900012969970703f));
+    var _S1 : f32 = h_0 * 6.2831997871398926f;
+    return vec3<f32>(0.5f + 0.5f * sin(_S1), 0.5f + 0.5f * sin(_S1 + 2.0940001010894775f), 0.5f + 0.5f * sin(_S1 + 4.189000129699707f));
 }
 
 @compute
@@ -24,13 +24,13 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
 {
     var _S2 : u32 = tid_0.x;
     var _S3 : bool;
-    if(_S2 >= (uParams_0.width_0))
+    if((_S2 >= (uParams_0.width_0)))
     {
         _S3 = true;
     }
     else
     {
-        _S3 = (tid_0.y) >= (uParams_0.height_0);
+        _S3 = ((tid_0.y) >= (uParams_0.height_0));
     }
     if(_S3)
     {
@@ -41,13 +41,13 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
     var band_0 : f32 = f32(uParams_0.height_0 - u32(1) - _S4) / f32(uParams_0.height_0);
     var t_0 : f32 = uParams_0.time_0;
     var color_0 : vec3<f32>;
-    if(band_0 < 0.33329999446868896f)
+    if((band_0 < 0.33329999446868896f))
     {
         color_0 = Hue_0(f32(laneIdx_0) / 32.0f);
     }
     else
     {
-        if(band_0 < 0.66670000553131104f)
+        if((band_0 < 0.66670000553131104f))
         {
             var ramp_0 : f32 = fract(f32(laneIdx_0) / 32.0f + t_0 * 0.25f);
             color_0 = vec3<f32>(ramp_0, ramp_0 * 0.80000001192092896f, 1.0f - ramp_0) * vec3<f32>(0.89999997615814209f);
@@ -57,16 +57,16 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
             var _S5 : u32 = _S2 - laneIdx_0;
             var i_0 : u32 = u32(0);
             var bits_0 : u32 = u32(0);
-            for(;;)
+            loop
             {
-                if(i_0 < u32(32))
+                if((i_0 < u32(32)))
                 {
                 }
                 else
                 {
                     break;
                 }
-                if((sin(f32(_S5 + i_0) * 0.10999999940395355f + t_0 * 2.0f + f32(i_0) * 0.31000000238418579f)) > 0.0f)
+                if(((sin(f32(_S5 + i_0) * 0.10999999940395355f + t_0 * 2.0f + f32(i_0) * 0.31000000238418579f)) > 0.0f))
                 {
                     bits_0 = bits_0 + u32(1);
                 }
@@ -75,9 +75,9 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
             color_0 = Hue_0(f32(bits_0) / 32.0f * 0.69999998807907104f + 0.15000000596046448f) * vec3<f32>(0.85000002384185791f);
         }
     }
-    if((fract(f32(_S4) * 3.0f / f32(uParams_0.height_0))) < 0.01499999966472387f)
+    if(((fract(f32(_S4) * 3.0f / f32(uParams_0.height_0))) < 0.014999999664723873f))
     {
-        color_0 = vec3<f32>(0.05000000074505806f, 0.05000000074505806f, 0.07999999821186066f);
+        color_0 = vec3<f32>(0.05000000074505806f, 0.05000000074505806f, 0.079999998211860657f);
     }
     textureStore((uImage_0), (tid_0.xy), (vec4<f32>(color_0, 1.0f)));
     return;

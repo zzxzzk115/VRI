@@ -27,7 +27,7 @@ struct vertexInput_0
 {
     @location(0) position_1 : vec3<f32>,
     @location(1) uv_1 : vec2<f32>,
-    @location(2) texIndex_1 : i32,
+    @interpolate(flat) @location(2) texIndex_1 : i32,
 };
 
 @vertex

@@ -55,7 +55,7 @@ fn fragmentMain( _S2 : pixelInput_0, @builtin(position) position_2 : vec4<f32>) 
 {
     var N_0 : vec3<f32> = normalize(_S2.worldPos_1);
     var V_0 : vec3<f32> = normalize(_S2.worldPos_1 - u_0.cameraPos_0.xyz);
-    var _S3 : pixelOutput_0 = pixelOutput_0( vec4<f32>(mix((textureSampleLevel((env_0), (smp_0), (reflect(V_0, N_0)), (0.0f))).xyz, vec3<f32>(1.0f, 1.0f, 1.0f), vec3<f32>((pow(1.0f - max(dot(N_0, (vec3<f32>(0) - V_0)), 0.0f), 4.0f) * 0.60000002384185791f))), 1.0f) );
+    var _S3 : pixelOutput_0 = pixelOutput_0( vec4<f32>(mix((textureSampleLevel((env_0), (smp_0), (reflect(V_0, N_0)), (0.0f))).xyz, vec3<f32>(1.0f, 1.0f, 1.0f), vec3<f32>((pow(1.0f - max(dot(N_0, - V_0), 0.0f), 4.0f) * 0.60000002384185791f))), 1.0f) );
     return _S3;
 }
 

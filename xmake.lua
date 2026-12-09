@@ -290,16 +290,17 @@ add_rules("clangd.config")
 
 -- add repositories
 add_repositories("my-xmake-repo https://github.com/zzxzzk115/xmake-repo.git backup")
--- local package overrides (prebuilt Slang 2026.11 for vri-shaderc, GameActivity for the Android
--- examples; see each package).
+-- Packages no other repository provides (GameActivity for the Android examples). It does not override
+-- my-xmake-repo: for a package both define, xmake uses my-xmake-repo's, which is listed first.
 -- Anchored to os.scriptdir() so it still resolves when VRI is included as a subproject.
 add_repositories("vri-local-repo xmake/xmake-repo", {rootdir = os.scriptdir()})
 
 -- vri-shaderc links a prebuilt Slang that can emit tessellation SPIR-V (the Vulkan
--- SDK's 2025.11 crashes on hull shaders). Local-developer tool only (tools are off
--- in CI), so requiring it here is gated on the tools option.
+-- SDK's 2025.11 crashes on hull shaders) and WGSL immediate data
+-- (2026.23.1); the package is my-xmake-repo's slang-prebuilt. Local-developer tool only (tools are
+-- off in CI), so requiring it here is gated on the tools option.
 if has_config("vri_build_tools") then
-    add_requires("slang-prebuilt 2026.11")
+    add_requires("slang-prebuilt 2026.23.1")
 end
 
 -- shared registries/helpers

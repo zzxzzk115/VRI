@@ -41,7 +41,7 @@ fn fragmentMain( _S1 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
     var albedo_0 : vec4<f32> = (textureSample((uAlbedo_0), (uSmp_0), (vec2<f32>(_S2 * 2.0f, _S3))));
     var normal_0 : vec4<f32> = (textureSample((uNormal_0), (uSmp_0), (vec2<f32>((_S2 - 0.5f) * 2.0f, _S3))));
     var _S4 : vec4<f32>;
-    if(_S2 < 0.5f)
+    if((_S2 < 0.5f))
     {
         _S4 = albedo_0;
     }

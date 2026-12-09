@@ -8,8 +8,9 @@ enable subgroups;
 @workgroup_size(64, 1, 1)
 fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
 {
-    var _S1 : u32 = subgroupAdd(u32(1));
-    outBuf_0[tid_0.x] = _S1;
+    var _S1 : u32 = tid_0.x;
+    var _S2 : u32 = subgroupAdd(u32(1));
+    outBuf_0[_S1] = _S2;
     return;
 }
 
