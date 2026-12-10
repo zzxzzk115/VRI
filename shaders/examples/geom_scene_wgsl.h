@@ -54,7 +54,7 @@ fn fragmentMain( _S3 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
 {
     var lightDir_0 : vec3<f32> = normalize(vec3<f32>(0.44999998807907104f, 0.80000001192092896f, 0.44999998807907104f));
     var n_0 : vec3<f32> = normalize(_S3.worldN_1);
-    var _S4 : pixelOutput_0 = pixelOutput_0( vec4<f32>(vec3<f32>(0.34999999403953552f, 0.5f, 0.85000002384185791f) * vec3<f32>((0.15000000596046448f + 0.85000002384185791f * max(dot(n_0, lightDir_0), 0.0f))) + vec3<f32>(0.89999997615814209f, 0.89999997615814209f, 1.0f) * vec3<f32>(pow(max(dot(n_0, normalize(lightDir_0 + normalize(vec3<f32>(0.0f, 0.60000002384185791f, 2.59999990463256836f) - _S3.worldP_1))), 0.0f), 48.0f)) * vec3<f32>(0.60000002384185791f), 1.0f) );
+    var _S4 : pixelOutput_0 = pixelOutput_0( vec4<f32>(vec3<f32>(0.34999999403953552f, 0.5f, 0.85000002384185791f) * vec3<f32>((0.15000000596046448f + 0.85000002384185791f * max(dot(n_0, lightDir_0), 0.0f))) + vec3<f32>(0.89999997615814209f, 0.89999997615814209f, 1.0f) * vec3<f32>(pow(max(dot(n_0, normalize(lightDir_0 + normalize(vec3<f32>(0.0f, 0.60000002384185791f, 2.5999999046325684f) - _S3.worldP_1))), 0.0f), 48.0f)) * vec3<f32>(0.60000002384185791f), 1.0f) );
     return _S4;
 }
 

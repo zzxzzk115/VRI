@@ -72,29 +72,23 @@ fn rnd_0( s_1 : ptr<function, u32>) -> f32
     return f32((_S2 & (u32(16777215)))) / 1.6777216e+07f;
 }
 
-fn rnd_1( s_2 : ptr<function, u32>) -> f32
-{
-    var _S3 : u32 = pcg_0(&((*s_2)));
-    return f32((_S3 & (u32(16777215)))) / 1.6777216e+07f;
-}
-
 fn intersectAabb_0( ro_0 : vec3<f32>,  invRd_0 : vec3<f32>,  bmin_0 : vec3<f32>,  bmax_0 : vec3<f32>,  tMax_0 : f32) -> f32
 {
     var t0_0 : vec3<f32> = (bmin_0 - ro_0) * invRd_0;
     var t1_0 : vec3<f32> = (bmax_0 - ro_0) * invRd_0;
-    var mn_0 : vec3<f32> = min(t0_0, t1_0);
-    var mx_0 : vec3<f32> = max(t0_0, t1_0);
-    var _S4 : f32 = max(max(mn_0.x, mn_0.y), max(mn_0.z, 0.0f));
-    var _S5 : f32;
-    if((min(min(mx_0.x, mx_0.y), min(mx_0.z, tMax_0))) >= _S4)
+    var _S3 : vec3<f32> = min(t0_0, t1_0);
+    var _S4 : vec3<f32> = max(t0_0, t1_0);
+    var _S5 : f32 = max(max(_S3.x, _S3.y), max(_S3.z, 0.0f));
+    var _S6 : f32;
+    if(((min(min(_S4.x, _S4.y), min(_S4.z, tMax_0))) >= _S5))
     {
-        _S5 = _S4;
+        _S6 = _S5;
     }
     else
     {
-        _S5 = 1.00000001504746622e+30f;
+        _S6 = 1.00000001504746622e+30f;
     }
-    return _S5;
+    return _S6;
 }
 
 fn nodeLeftOrFirst_0( n_0 : ptr<function, BvhNode_std430_0>) -> u32
@@ -133,50 +127,50 @@ fn intersectTri_0( ro_1 : vec3<f32>,  rd_0 : vec3<f32>,  p0_0 : vec3<f32>,  p1_0
     var e2_0 : vec3<f32> = p2_0 - p0_0;
     var p_0 : vec3<f32> = cross(rd_0, e2_0);
     var det_0 : f32 = dot(e1_0, p_0);
-    if((abs(det_0)) < 1.00000001168609742e-07f)
+    if(((abs(det_0)) < 1.00000001168609742e-07f))
     {
         return false;
     }
     var invDet_0 : f32 = 1.0f / det_0;
     var tv_0 : vec3<f32> = ro_1 - p0_0;
     var u_1 : f32 = dot(tv_0, p_0) * invDet_0;
-    var _S6 : bool;
-    if(u_1 < 0.0f)
+    var _S7 : bool;
+    if((u_1 < 0.0f))
     {
-        _S6 = true;
+        _S7 = true;
     }
     else
     {
-        _S6 = u_1 > 1.0f;
+        _S7 = (u_1 > 1.0f);
     }
-    if(_S6)
+    if(_S7)
     {
         return false;
     }
     var q_0 : vec3<f32> = cross(tv_0, e1_0);
     var v_2 : f32 = dot(rd_0, q_0) * invDet_0;
-    if(v_2 < 0.0f)
+    if((v_2 < 0.0f))
     {
-        _S6 = true;
+        _S7 = true;
     }
     else
     {
-        _S6 = (u_1 + v_2) > 1.0f;
+        _S7 = ((u_1 + v_2) > 1.0f);
     }
-    if(_S6)
+    if(_S7)
     {
         return false;
     }
     var t_1 : f32 = dot(e2_0, q_0) * invDet_0;
-    if(t_1 <= 0.00100000004749745f)
+    if((t_1 <= 0.0010000000474974513f))
     {
-        _S6 = true;
+        _S7 = true;
     }
     else
     {
-        _S6 = t_1 >= ((*hit_1).t_0);
+        _S7 = (t_1 >= ((*hit_1).t_0));
     }
-    if(_S6)
+    if(_S7)
     {
         return false;
     }
@@ -202,14 +196,14 @@ fn vUv_0( v_4 : ptr<function, Vertex_std430_0>) -> vec2<f32>
     return (*v_4).b_0.zw;
 }
 
-fn cosineSample_0( n_3 : vec3<f32>,  s_3 : ptr<function, u32>) -> vec3<f32>
+fn cosineSample_0( n_3 : vec3<f32>,  s_2 : ptr<function, u32>) -> vec3<f32>
 {
-    var u1_0 : f32 = rnd_1(&((*s_3)));
-    var u2_0 : f32 = rnd_1(&((*s_3)));
+    var u1_0 : f32 = rnd_0(&((*s_2)));
+    var u2_0 : f32 = rnd_0(&((*s_2)));
     var r_0 : f32 = sqrt(u1_0);
-    var phi_0 : f32 = 6.28318548202514648f * u2_0;
+    var phi_0 : f32 = 6.2831854820251465f * u2_0;
     var up_0 : vec3<f32>;
-    if((abs(n_3.y)) < 0.99000000953674316f)
+    if(((abs(n_3.y)) < 0.99000000953674316f))
     {
         up_0 = vec3<f32>(0.0f, 1.0f, 0.0f);
     }
@@ -221,7 +215,7 @@ fn cosineSample_0( n_3 : vec3<f32>,  s_3 : ptr<function, u32>) -> vec3<f32>
     return normalize(t_2 * vec3<f32>((r_0 * cos(phi_0))) + cross(n_3, t_2) * vec3<f32>((r_0 * sin(phi_0))) + n_3 * vec3<f32>(sqrt(max(0.0f, 1.0f - u1_0))));
 }
 
-fn traceBvh_0( _S7 : vec3<f32>,  _S8 : vec3<f32>) -> Hit_0
+fn traceBvh_0( _S8 : vec3<f32>,  _S9 : vec3<f32>) -> Hit_0
 {
     var hit_2 : Hit_0;
     hit_2.t_0 = 1.00000001504746622e+30f;
@@ -232,9 +226,9 @@ fn traceBvh_0( _S7 : vec3<f32>,  _S8 : vec3<f32>) -> Hit_0
     hit_2.hit_0 = false;
     var stack_0 : array<u32, i32(32)>;
     var si_0 : u32 = u32(0);
-    for(;;)
+    loop
     {
-        if(si_0 < u32(32))
+        if((si_0 < u32(32)))
         {
         }
         else
@@ -245,11 +239,11 @@ fn traceBvh_0( _S7 : vec3<f32>,  _S8 : vec3<f32>) -> Hit_0
         si_0 = si_0 + u32(1);
     }
     stack_0[u32(0)] = u32(0);
-    var _S9 : vec3<f32> = vec3<f32>(1.0f) / _S8;
+    var _S10 : vec3<f32> = vec3<f32>(1.0f) / _S9;
     var sp_0 : u32 = u32(1);
-    for(;;)
+    loop
     {
-        if(sp_0 > u32(0))
+        if((sp_0 > u32(0)))
         {
         }
         else
@@ -257,39 +251,40 @@ fn traceBvh_0( _S7 : vec3<f32>,  _S8 : vec3<f32>) -> Hit_0
             break;
         }
         var sp_1 : u32 = sp_0 - u32(1);
-        var _S10 : BvhNode_std430_0 = bvhNodes_0[stack_0[sp_1]];
-        if((intersectAabb_0(_S7, _S9, _S10.aabbMin_0, _S10.aabbMax_0, hit_2.t_0)) >= 1.00000001504746622e+30f)
+        var _S11 : BvhNode_std430_0 = bvhNodes_0[stack_0[sp_1]];
+        if(((intersectAabb_0(_S8, _S10, _S11.aabbMin_0, _S11.aabbMax_0, hit_2.t_0)) >= 1.00000001504746622e+30f))
         {
             sp_0 = sp_1;
             continue;
         }
-        var _S11 : u32 = nodeLeftOrFirst_0(&(_S10));
-        var _S12 : bool = nodeIsLeaf_0(&(_S10));
+        var _S12 : u32 = nodeLeftOrFirst_0(&(_S11));
+        var _S13 : bool = nodeIsLeaf_0(&(_S11));
         var i_0 : u32;
         var sp_2 : u32;
-        if(_S12)
+        if(_S13)
         {
-            var _S13 : u32 = nodeCountOrSecond_0(&(_S10));
-            var _S14 : u32 = (_S13 & (u32(2147483647)));
+            var _S14 : u32 = nodeCountOrSecond_0(&(_S11));
+            var _S15 : u32 = (_S14 & (u32(2147483647)));
             i_0 = u32(0);
-            for(;;)
+            loop
             {
-                if(i_0 < _S14)
+                if((i_0 < _S15))
                 {
                 }
                 else
                 {
                     break;
                 }
-                var tr_0 : TriRef_std430_0 = triRefs_0[_S11 + i_0];
-                var _S15 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S11 + i_0].indexBase_0]];
-                var _S16 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S11 + i_0].indexBase_0 + u32(1)]];
-                var _S17 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S11 + i_0].indexBase_0 + u32(2)]];
-                var _S18 : vec3<f32> = vPos_0(&(_S15));
-                var _S19 : vec3<f32> = vPos_0(&(_S16));
+                var _S16 : u32 = _S12 + i_0;
+                var tr_0 : TriRef_std430_0 = triRefs_0[_S16];
+                var _S17 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S16].indexBase_0]];
+                var _S18 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S16].indexBase_0 + u32(1)]];
+                var _S19 : Vertex_std430_0 = vertices_0[indices_0[triRefs_0[_S16].indexBase_0 + u32(2)]];
                 var _S20 : vec3<f32> = vPos_0(&(_S17));
-                var _S21 : bool = intersectTri_0(_S7, _S8, _S18, _S19, _S20, &(hit_2));
-                if(_S21)
+                var _S21 : vec3<f32> = vPos_0(&(_S18));
+                var _S22 : vec3<f32> = vPos_0(&(_S19));
+                var _S23 : bool = intersectTri_0(_S8, _S9, _S20, _S21, _S22, &(hit_2));
+                if(_S23)
                 {
                     hit_2.indexBase_1 = tr_0.indexBase_0;
                     hit_2.geomNodeIndex_1 = tr_0.geomNodeIndex_0;
@@ -300,47 +295,47 @@ fn traceBvh_0( _S7 : vec3<f32>,  _S8 : vec3<f32>) -> Hit_0
         }
         else
         {
-            var _S22 : u32 = nodeCountOrSecond_0(&(_S10));
-            var tl_0 : f32 = intersectAabb_0(_S7, _S9, bvhNodes_0[_S11].aabbMin_0, bvhNodes_0[_S11].aabbMax_0, hit_2.t_0);
-            var tr2_0 : f32 = intersectAabb_0(_S7, _S9, bvhNodes_0[_S22].aabbMin_0, bvhNodes_0[_S22].aabbMax_0, hit_2.t_0);
-            var _S23 : bool = tl_0 <= tr2_0;
-            if(_S23)
+            var _S24 : u32 = nodeCountOrSecond_0(&(_S11));
+            var tl_0 : f32 = intersectAabb_0(_S8, _S10, bvhNodes_0[_S12].aabbMin_0, bvhNodes_0[_S12].aabbMax_0, hit_2.t_0);
+            var tr2_0 : f32 = intersectAabb_0(_S8, _S10, bvhNodes_0[_S24].aabbMin_0, bvhNodes_0[_S24].aabbMax_0, hit_2.t_0);
+            var _S25 : bool = (tl_0 <= tr2_0);
+            if(_S25)
             {
-                i_0 = _S11;
+                i_0 = _S12;
             }
             else
             {
-                i_0 = _S22;
+                i_0 = _S24;
             }
             var far_0 : u32;
-            if(_S23)
+            if(_S25)
             {
-                far_0 = _S22;
+                far_0 = _S24;
             }
             else
             {
-                far_0 = _S11;
+                far_0 = _S12;
             }
-            var _S24 : f32 = max(tl_0, tr2_0);
-            var _S25 : f32 = min(tl_0, tr2_0);
-            if((sp_1 + u32(2)) <= u32(32))
+            var _S26 : f32 = max(tl_0, tr2_0);
+            var _S27 : f32 = min(tl_0, tr2_0);
+            if(((sp_1 + u32(2)) <= u32(32)))
             {
-                if(_S24 < 1.00000001504746622e+30f)
+                if((_S26 < 1.00000001504746622e+30f))
                 {
-                    var _S26 : u32 = sp_1 + u32(1);
+                    var _S28 : u32 = sp_1 + u32(1);
                     stack_0[sp_1] = far_0;
-                    sp_2 = _S26;
+                    sp_2 = _S28;
                 }
                 else
                 {
                     sp_2 = sp_1;
                 }
                 var sp_3 : u32;
-                if(_S25 < 1.00000001504746622e+30f)
+                if((_S27 < 1.00000001504746622e+30f))
                 {
-                    var _S27 : u32 = sp_2 + u32(1);
+                    var _S29 : u32 = sp_2 + u32(1);
                     stack_0[sp_2] = i_0;
-                    sp_3 = _S27;
+                    sp_3 = _S29;
                 }
                 else
                 {
@@ -367,115 +362,116 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
     var w_1 : u32;
     var h_0 : u32;
     {var dim = textureDimensions((outImage_0));((w_1)) = dim.x;((h_0)) = dim.y;};
-    var _S28 : u32 = tid_0.x;
-    var _S29 : bool;
-    if(_S28 >= w_1)
+    var _S30 : u32 = tid_0.x;
+    var _S31 : bool;
+    if((_S30 >= w_1))
     {
-        _S29 = true;
+        _S31 = true;
     }
     else
     {
-        _S29 = (tid_0.y) >= h_0;
+        _S31 = ((tid_0.y) >= h_0);
     }
-    if(_S29)
+    if(_S31)
     {
         return;
     }
-    var _S30 : u32 = tid_0.y;
-    var pix_0 : u32 = _S30 * w_1 + _S28;
+    var _S32 : u32 = tid_0.y;
+    var pix_0 : u32 = _S32 * w_1 + _S30;
     var sampleCount_0 : f32 = cam_0.control_0.x;
-    var _S31 : u32 = u32(cam_0.control_0.y);
-    var reset_0 : bool = (cam_0.control_0.z) > 0.5f;
-    var seed_0 : u32 = ((((((_S28 * u32(1973)) ^ ((_S30 * u32(9277))))) ^ ((u32(sampleCount_0) * u32(26699))))) ^ (u32(2654435769)));
-    var _S32 : f32 = rnd_0(&(seed_0));
-    var _S33 : f32 = rnd_0(&(seed_0));
-    var _S34 : vec2<u32> = tid_0.xy;
-    var uv_0 : vec2<f32> = (vec2<f32>(_S34) + vec2<f32>(_S32, _S33)) / vec2<f32>(f32(w_1), f32(h_0));
-    var _S35 : vec3<f32> = normalize(cam_0.camFwd_0.xyz + vec3<f32>((uv_0.x * 2.0f - 1.0f)) * cam_0.camRight_0.xyz + vec3<f32>((uv_0.y * 2.0f - 1.0f)) * cam_0.camUp_0.xyz);
-    const _S36 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 0.0f);
-    const _S37 : vec3<f32> = vec3<f32>(1.0f, 1.0f, 1.0f);
+    var _S33 : u32 = u32(cam_0.control_0.y);
+    var reset_0 : bool = ((cam_0.control_0.z) > 0.5f);
+    var seed_0 : u32 = ((((((_S30 * u32(1973)) ^ ((_S32 * u32(9277))))) ^ ((u32(sampleCount_0) * u32(26699))))) ^ (u32(2654435769)));
+    var _S34 : f32 = rnd_0(&(seed_0));
+    var _S35 : f32 = rnd_0(&(seed_0));
+    var _S36 : vec2<u32> = tid_0.xy;
+    var uv_0 : vec2<f32> = (vec2<f32>(_S36) + vec2<f32>(_S34, _S35)) / vec2<f32>(f32(w_1), f32(h_0));
+    var _S37 : vec3<f32> = normalize(cam_0.camFwd_0.xyz + vec3<f32>((uv_0.x * 2.0f - 1.0f)) * cam_0.camRight_0.xyz + vec3<f32>((uv_0.y * 2.0f - 1.0f)) * cam_0.camUp_0.xyz);
+    const _S38 : vec3<f32> = vec3<f32>(0.0f, 0.0f, 0.0f);
+    const _S39 : vec3<f32> = vec3<f32>(1.0f, 1.0f, 1.0f);
     var ro_2 : vec3<f32> = cam_0.eye_0.xyz;
-    var rd_1 : vec3<f32> = _S35;
+    var rd_1 : vec3<f32> = _S37;
     var bounce_0 : u32 = u32(0);
-    var beta_0 : vec3<f32> = _S37;
-    for(;;)
+    var beta_0 : vec3<f32> = _S39;
+    loop
     {
-        if(bounce_0 <= _S31)
+        if((bounce_0 <= _S33))
         {
         }
         else
         {
-            L_0 = _S36;
+            L_0 = _S38;
             break;
         }
-        var _S38 : Hit_0 = traceBvh_0(ro_2, rd_1);
-        if(!_S38.hit_0)
+        var _S40 : Hit_0 = traceBvh_0(ro_2, rd_1);
+        if(!_S40.hit_0)
         {
             L_0 = beta_0 * skyColor_0(rd_1);
             break;
         }
-        var gn_0 : GeometryNode_std430_0 = geometryNodes_0[_S38.geomNodeIndex_1];
-        var _S39 : Vertex_std430_0 = vertices_0[indices_0[_S38.indexBase_1]];
-        var _S40 : Vertex_std430_0 = vertices_0[indices_0[_S38.indexBase_1 + u32(1)]];
-        var _S41 : Vertex_std430_0 = vertices_0[indices_0[_S38.indexBase_1 + u32(2)]];
-        var _S42 : f32 = 1.0f - _S38.u_0 - _S38.v_1;
-        var _S43 : vec3<f32> = vNormal_0(&(_S39));
-        var _S44 : vec3<f32> = _S43 * vec3<f32>(_S42);
-        var _S45 : vec3<f32> = vNormal_0(&(_S40));
-        var _S46 : vec3<f32> = _S44 + _S45 * vec3<f32>(_S38.u_0);
-        var _S47 : vec3<f32> = vNormal_0(&(_S41));
-        var N_0 : vec3<f32> = normalize(_S46 + _S47 * vec3<f32>(_S38.v_1));
-        var _S48 : vec2<f32> = vUv_0(&(_S39));
-        var _S49 : vec2<f32> = _S48 * vec2<f32>(_S42);
-        var _S50 : vec2<f32> = vUv_0(&(_S40));
-        var _S51 : vec2<f32> = _S49 + _S50 * vec2<f32>(_S38.u_0);
-        var _S52 : vec2<f32> = vUv_0(&(_S41));
-        var texUv_0 : vec2<f32> = _S51 + _S52 * vec2<f32>(_S38.v_1);
-        var P_0 : vec3<f32> = ro_2 + rd_1 * vec3<f32>(_S38.t_0);
-        const _S53 : vec3<f32> = vec3<f32>(0.80000001192092896f, 0.80000001192092896f, 0.80000001192092896f);
-        if((geometryNodes_0[_S38.geomNodeIndex_1].baseColorTexture_0) >= i32(0))
+        var _S41 : u32 = _S40.geomNodeIndex_1;
+        var gn_0 : GeometryNode_std430_0 = geometryNodes_0[_S41];
+        var _S42 : Vertex_std430_0 = vertices_0[indices_0[_S40.indexBase_1]];
+        var _S43 : Vertex_std430_0 = vertices_0[indices_0[_S40.indexBase_1 + u32(1)]];
+        var _S44 : Vertex_std430_0 = vertices_0[indices_0[_S40.indexBase_1 + u32(2)]];
+        var _S45 : f32 = 1.0f - _S40.u_0 - _S40.v_1;
+        var _S46 : vec3<f32> = vNormal_0(&(_S42));
+        var _S47 : vec3<f32> = _S46 * vec3<f32>(_S45);
+        var _S48 : vec3<f32> = vNormal_0(&(_S43));
+        var _S49 : vec3<f32> = _S47 + _S48 * vec3<f32>(_S40.u_0);
+        var _S50 : vec3<f32> = vNormal_0(&(_S44));
+        var N_0 : vec3<f32> = normalize(_S49 + _S50 * vec3<f32>(_S40.v_1));
+        var _S51 : vec2<f32> = vUv_0(&(_S42));
+        var _S52 : vec2<f32> = _S51 * vec2<f32>(_S45);
+        var _S53 : vec2<f32> = vUv_0(&(_S43));
+        var _S54 : vec2<f32> = _S52 + _S53 * vec2<f32>(_S40.u_0);
+        var _S55 : vec2<f32> = vUv_0(&(_S44));
+        var texUv_0 : vec2<f32> = _S54 + _S55 * vec2<f32>(_S40.v_1);
+        var P_0 : vec3<f32> = ro_2 + rd_1 * vec3<f32>(_S40.t_0);
+        const _S56 : vec3<f32> = vec3<f32>(0.80000001192092896f, 0.80000001192092896f, 0.80000001192092896f);
+        if(((geometryNodes_0[_S41].baseColorTexture_0) >= i32(0)))
         {
-            var _S54 : vec3<f32> = vec3<f32>(texUv_0, f32(gn_0.baseColorTexture_0));
-            L_0 = (textureSampleLevel((textures_0), (samp_0), ((_S54)).xy, i32(((_S54)).z), (0.0f))).xyz;
+            var _S57 : vec3<f32> = vec3<f32>(texUv_0, f32(gn_0.baseColorTexture_0));
+            L_0 = (textureSampleLevel((textures_0), (samp_0), ((_S57)).xy, i32(((_S57)).z), (0.0f))).xyz;
         }
         else
         {
-            L_0 = _S53;
+            L_0 = _S56;
         }
-        if((dot(N_0, rd_1)) > 0.0f)
+        if(((dot(N_0, rd_1)) > 0.0f))
         {
-            prev_0 = (vec3<f32>(0) - N_0);
+            prev_0 = - N_0;
         }
         else
         {
             prev_0 = N_0;
         }
         var beta_1 : vec3<f32> = beta_0 * L_0;
-        if(bounce_0 >= u32(3))
+        if((bounce_0 >= u32(3)))
         {
-            var _S55 : f32 = max(beta_1.x, max(beta_1.y, beta_1.z));
-            var _S56 : f32 = rnd_0(&(seed_0));
-            if(_S56 > _S55)
+            var _S58 : f32 = max(beta_1.x, max(beta_1.y, beta_1.z));
+            var _S59 : f32 = rnd_0(&(seed_0));
+            if((_S59 > _S58))
             {
-                L_0 = _S36;
+                L_0 = _S38;
                 break;
             }
-            beta_0 = beta_1 / vec3<f32>(max(_S55, 0.00009999999747379f));
+            beta_0 = beta_1 / vec3<f32>(max(_S58, 9.9999997473787516e-05f));
         }
         else
         {
             beta_0 = beta_1;
         }
-        var _S57 : vec3<f32> = P_0 + prev_0 * vec3<f32>(0.00100000004749745f);
-        var _S58 : vec3<f32> = cosineSample_0(prev_0, &(seed_0));
+        var _S60 : vec3<f32> = P_0 + prev_0 * vec3<f32>(0.0010000000474974513f);
+        var _S61 : vec3<f32> = cosineSample_0(prev_0, &(seed_0));
         var bounce_1 : u32 = bounce_0 + u32(1);
-        ro_2 = _S57;
-        rd_1 = _S58;
+        ro_2 = _S60;
+        rd_1 = _S61;
         bounce_0 = bounce_1;
     }
     if(reset_0)
     {
-        prev_0 = _S36;
+        prev_0 = _S38;
     }
     else
     {
@@ -484,7 +480,7 @@ fn computeMain(@builtin(global_invocation_id) tid_0 : vec3<u32>)
     var acc_0 : vec3<f32> = prev_0 + L_0;
     accumBuffer_0[pix_0] = vec4<f32>(acc_0, 1.0f);
     var col_0 : vec3<f32> = acc_0 / vec3<f32>((sampleCount_0 + 1.0f));
-    textureStore((outImage_0), (_S34), (vec4<f32>(pow(max(col_0 / (col_0 + vec3<f32>(1.0f)), vec3<f32>(0.0f)), vec3<f32>(0.45454543828964233f)), 1.0f)));
+    textureStore((outImage_0), (_S36), (vec4<f32>(pow(max(col_0 / (col_0 + vec3<f32>(1.0f)), vec3<f32>(0.0f)), vec3<f32>(0.45454543828964233f)), 1.0f)));
     return;
 }
 

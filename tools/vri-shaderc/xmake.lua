@@ -1,6 +1,6 @@
 -- vri-shaderc: offline Slang -> SPIR-V/WGSL compiler that links the Slang compiler
 -- library (drives it in-process), rather than shelling out to slangc. Uses a pinned
--- prebuilt Slang (2026.11) package: the Vulkan SDK's bundled Slang crashes emitting
+-- prebuilt Slang (2026.23.1) package: the Vulkan SDK's bundled Slang crashes emitting
 -- tessellation hull shaders to SPIR-V. Local-developer tool (not built in CI).
 target("vri-shaderc")
     set_kind("binary")

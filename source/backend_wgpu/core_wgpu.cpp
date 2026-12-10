@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vri::wgpu
@@ -137,42 +138,142 @@ namespace vri::wgpu
             }
         }
 
-        // Slang emits a push-constant block as an *undecorated* `var<uniform>` (no @group/
-        // @binding), which is invalid WGSL. WebGPU has no push constants, so VRI binds the
-        // data as a uniform in a reserved bind group; inject that group/binding here onto the
-        // one undecorated uniform var.
-        std::string InjectPushBinding(const char* wgsl, uint32_t group)
+        // WebGPU immediate data holds only scalars, vectors and structures of them. Slang declares a push-constant
+        // block as `var<immediate> name : Type;` and lowers a matrix to a structure holding an array, so finding an
+        // array or a matrix type anywhere in that type's tree is enough. Types are matched by their whole identifier
+        // (`array`, `mat4x4`, `mat4x4f`, ...), never by prefix, so a structure named `material` or `my_array` is
+        // allowed. Returns the offending member's type, or an empty string when the type is allowed (or the shader has
+        // no immediate data).
+        std::string_view TrimWgsl(std::string_view s)
         {
-            std::string       s(wgsl);
-            const std::string needle = "var<uniform>";
-            for (size_t pos = s.find(needle); pos != std::string::npos; pos = s.find(needle, pos))
-            {
-                const size_t nl        = s.rfind('\n', pos);
-                const size_t lineStart = (nl == std::string::npos) ? 0 : nl + 1;
-                if (s.find("@binding", lineStart) >= pos) // no @binding before it on this line -> push constant
-                {
-                    const std::string dec = "@group(" + std::to_string(group) + ") @binding(0) ";
-                    s.insert(pos, dec);
-                    pos += dec.size() + needle.size();
-                }
-                else
-                    pos += needle.size();
-            }
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+                s.remove_prefix(1);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+                s.remove_suffix(1);
             return s;
         }
 
-        WGPUShaderModule MakeWgslModule(WGPUDevice device, const void* bytecode, int pushGroup = -1)
+        bool IsWgslIdentifierChar(char c)
         {
-            std::string patched;
-            const char* code = static_cast<const char*>(bytecode);
-            if (pushGroup >= 0)
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        }
+
+        // matCxR, matCxRf and matCxRh with C and R from 2 to 4: the WGSL matrix types and their predeclared aliases.
+        bool IsWgslMatrixTypeName(std::string_view name)
+        {
+            if (name.size() != 6 && name.size() != 7)
+                return false;
+            if (!name.starts_with("mat") || name[4] != 'x')
+                return false;
+            if (name[3] < '2' || name[3] > '4' || name[5] < '2' || name[5] > '4')
+                return false;
+            return name.size() == 6 || name[6] == 'f' || name[6] == 'h';
+        }
+
+        std::string_view ForbiddenImmediateType(std::string_view wgsl, std::string_view type, int depth)
+        {
+            type                 = TrimWgsl(type);
+            size_t identifierEnd = 0;
+            while (identifierEnd < type.size() && IsWgslIdentifierChar(type[identifierEnd]))
+                ++identifierEnd;
+            const std::string_view identifier = type.substr(0, identifierEnd);
+            if (identifier == "array" || IsWgslMatrixTypeName(identifier))
+                return type;
+            if (depth > 16) // deeper than any structure Slang emits; refuse rather than recurse forever
+                return type;
+            // A structure: `struct Type` followed by `{ member : type, ... }`.
+            for (size_t at = wgsl.find("struct "); at != std::string_view::npos; at = wgsl.find("struct ", at + 7))
             {
-                patched = InjectPushBinding(code, static_cast<uint32_t>(pushGroup));
-                code    = patched.c_str();
+                size_t name = at + 7;
+                if (wgsl.substr(name, type.size()) != type)
+                    continue;
+                size_t open = wgsl.find_first_not_of(" \t\r\n", name + type.size());
+                if (open == std::string_view::npos || wgsl[open] != '{')
+                    continue;
+                const size_t close = wgsl.find('}', open);
+                if (close == std::string_view::npos)
+                    return {};
+                // Members are separated by commas outside <> and (), as in `array<vec4<f32>, i32(4)>`.
+                const std::string_view body  = wgsl.substr(open + 1, close - open - 1);
+                int                    nest  = 0;
+                size_t                 start = 0;
+                for (size_t i = 0; i <= body.size(); ++i)
+                {
+                    const char c = i < body.size() ? body[i] : ',';
+                    if (c == '<' || c == '(')
+                        ++nest;
+                    else if (c == '>' || c == ')')
+                        --nest;
+                    else if (c == ',' && nest == 0)
+                    {
+                        const std::string_view member = body.substr(start, i - start);
+                        start                         = i + 1;
+                        const size_t colon            = member.find(':');
+                        if (colon == std::string_view::npos)
+                            continue;
+                        const std::string_view found =
+                            ForbiddenImmediateType(wgsl, member.substr(colon + 1), depth + 1);
+                        if (!found.empty())
+                            return found;
+                    }
+                }
+                return {};
             }
+            return {}; // a scalar or vector
+        }
+
+        std::string_view ForbiddenImmediateType(std::string_view wgsl)
+        {
+            const size_t decl = wgsl.find("var<immediate>");
+            if (decl == std::string_view::npos)
+                return {};
+            const size_t colon = wgsl.find(':', decl);
+            const size_t end   = wgsl.find(';', decl);
+            if (colon == std::string_view::npos || end == std::string_view::npos || colon > end)
+                return {};
+            return ForbiddenImmediateType(wgsl, wgsl.substr(colon + 1, end - colon - 1), 0);
+        }
+
+        // Push constants are WebGPU immediate data, which has limits the other backends do not: the language feature
+        // immediate_address_space, at most maxImmediateSize bytes, and no matrices or arrays. A pipeline outside them
+        // is refused here, because WebGPU itself reports an invalid shader or layout only later, in the log.
+        VriResult CheckPushConstants(const DeviceWGPU*         d,
+                                     const PipelineLayoutWGPU* layout,
+                                     const char*               function,
+                                     const VriShaderDesc*      shaders,
+                                     uint32_t                  shaderNum)
+        {
+            std::string message;
+            if (layout && layout->pushSize > 0 && !d->HasImmediates())
+                message = std::string(function) +
+                          ": the pipeline layout has push constants, which WebGPU passes as immediate data, and this "
+                          "WebGPU implementation lacks the WGSL language feature immediate_address_space";
+            else if (layout && layout->pushSize > d->MaxImmediateSize())
+                message = std::string(function) + ": the push-constant block is " + std::to_string(layout->pushSize) +
+                          " bytes; WebGPU immediate data holds at most " + std::to_string(d->MaxImmediateSize()) +
+                          " bytes (maxImmediateSize)";
+            for (uint32_t i = 0; i < shaderNum && message.empty(); ++i)
+            {
+                if (!shaders[i].bytecode)
+                    continue;
+                const std::string_view found = ForbiddenImmediateType(static_cast<const char*>(shaders[i].bytecode));
+                if (!found.empty())
+                    message = std::string(function) + ": the shader's push-constant block holds `" +
+                              std::string(found) +
+                              "`; WebGPU immediate data holds only scalars, vectors and structures of them, so a "
+                              "matrix or an array must be split into vectors or moved to a constant buffer";
+            }
+            if (message.empty())
+                return VriResult_Success;
+            d->ReportError(message.c_str());
+            return VriResult_Unsupported;
+        }
+
+        WGPUShaderModule MakeWgslModule(WGPUDevice device, const void* bytecode)
+        {
             WGPUShaderSourceWGSL src     = {};
             src.chain.sType              = WGPUSType_ShaderSourceWGSL;
-            src.code                     = SV(code);
+            src.code                     = SV(static_cast<const char*>(bytecode));
             WGPUShaderModuleDescriptor d = {};
             d.nextInChain                = &src.chain;
             return wgpuDeviceCreateShaderModule(device, &d);
@@ -326,6 +427,9 @@ namespace vri::wgpu
             c->pass        = nullptr;
             c->computePass = nullptr;
             c->finished    = nullptr;
+            // A recording starts with no push constants, as on the other backends; the previous recording's block
+            // would otherwise be set again at every pass start (pushData keeps its capacity).
+            c->pushDataSize = 0;
             return c->encoder ? VriResult_Success : VriResult_Failure;
         }
 
@@ -852,28 +956,17 @@ namespace vri::wgpu
                 layout->setRanges.push_back(std::move(rangeInfos));
             }
 
-            // Push constants -> a reserved bind group (one uniform buffer at binding 0) right
-            // after the descriptor-set groups. The WGSL injection points at this group index.
+            // Push constants are immediate data, in 4-byte units. A block beyond the device limit is not passed on:
+            // pipeline creation refuses it with a reason (CheckPushConstants), where WebGPU would only log an error.
             if (desc->pushConstantNum > 0)
-            {
-                WGPUBindGroupLayoutEntry e = {};
-                e.binding                  = 0;
-                e.visibility              = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
-                e.buffer.type             = WGPUBufferBindingType_Uniform;
-                e.buffer.hasDynamicOffset = true; // per-draw push values live at different ring offsets
-                WGPUBindGroupLayoutDescriptor ld = {};
-                ld.entryCount                    = 1;
-                ld.entries                       = &e;
-                layout->hasPush                  = true;
-                layout->pushGroup                = static_cast<uint32_t>(layout->bindGroupLayouts.size());
-                layout->pushSize                 = desc->pushConstants[0].size;
-                layout->bindGroupLayouts.push_back(wgpuDeviceCreateBindGroupLayout(d->Device(), &ld));
-                layout->setRanges.push_back({});
-            }
+                layout->pushSize = (desc->pushConstants[0].size + 3u) & ~3u;
+            if (layout->pushSize <= d->MaxImmediateSize())
+                layout->immediateSize = std::min((layout->pushSize + 15u) & ~15u, d->MaxImmediateSize());
 
             WGPUPipelineLayoutDescriptor pld = {};
             pld.bindGroupLayoutCount         = static_cast<uint32_t>(layout->bindGroupLayouts.size());
             pld.bindGroupLayouts = layout->bindGroupLayouts.empty() ? nullptr : layout->bindGroupLayouts.data();
+            pld.immediateSize    = layout->immediateSize;
             layout->layout       = wgpuDeviceCreatePipelineLayout(d->Device(), &pld);
             *out                 = ToHandle(layout);
             return VriResult_Success;
@@ -884,10 +977,6 @@ namespace vri::wgpu
             if (!layout)
                 return;
             PipelineLayoutWGPU* l = PL(layout);
-            if (l->pushBindGroup)
-                wgpuBindGroupRelease(l->pushBindGroup);
-            if (l->pushBuffer)
-                wgpuBufferRelease(l->pushBuffer);
             for (WGPUBindGroupLayout bgl : l->bindGroupLayouts)
                 wgpuBindGroupLayoutRelease(bgl);
             if (l->layout)
@@ -908,7 +997,10 @@ namespace vri::wgpu
                     return VriResult_Unsupported;
             }
             const PipelineLayoutWGPU* pl = desc->pipelineLayout ? PL(desc->pipelineLayout) : nullptr;
-            const int pushGroup    = (pl && pl->hasPush) ? static_cast<int>(pl->pushGroup) : -1; // inject WGSL binding
+            const VriResult           pushCheck =
+                CheckPushConstants(d, pl, "CreateGraphicsPipeline", desc->shaders, desc->shaderNum);
+            if (pushCheck != VriResult_Success)
+                return pushCheck;
             WGPUShaderModule vsMod = nullptr, fsMod = nullptr;
             const char*      vsEntry = "main";
             const char*      fsEntry = "main";
@@ -917,12 +1009,12 @@ namespace vri::wgpu
                 const VriShaderDesc& s = desc->shaders[i];
                 if (s.stage == VriShaderStage_Vertex)
                 {
-                    vsMod   = MakeWgslModule(d->Device(), s.bytecode, pushGroup);
+                    vsMod   = MakeWgslModule(d->Device(), s.bytecode);
                     vsEntry = s.entryPointName ? s.entryPointName : "main";
                 }
                 else if (s.stage == VriShaderStage_Fragment)
                 {
-                    fsMod   = MakeWgslModule(d->Device(), s.bytecode, pushGroup);
+                    fsMod   = MakeWgslModule(d->Device(), s.bytecode);
                     fsEntry = s.entryPointName ? s.entryPointName : "main";
                 }
             }
@@ -1069,16 +1161,17 @@ namespace vri::wgpu
                                                  const VriComputePipelineDesc* desc,
                                                  VriPipeline**                 out)
         {
-            DeviceWGPU* d = Dev(device);
-            // A compute layout with push constants needs the same WGSL binding injection as a render one.
-            const PipelineLayoutWGPU*     pl        = desc->pipelineLayout ? PL(desc->pipelineLayout) : nullptr;
-            const int                     pushGroup = (pl && pl->hasPush) ? static_cast<int>(pl->pushGroup) : -1;
-            WGPUShaderModule              mod       = MakeWgslModule(d->Device(), desc->shader.bytecode, pushGroup);
-            WGPUComputePipelineDescriptor pd        = {};
-            pd.layout                               = desc->pipelineLayout ? PL(desc->pipelineLayout)->layout : nullptr;
-            pd.compute.module                       = mod;
-            pd.compute.entryPoint    = SV(desc->shader.entryPointName ? desc->shader.entryPointName : "main");
-            WGPUComputePipeline pipe = wgpuDeviceCreateComputePipeline(d->Device(), &pd);
+            DeviceWGPU*               d         = Dev(device);
+            const PipelineLayoutWGPU* pl        = desc->pipelineLayout ? PL(desc->pipelineLayout) : nullptr;
+            const VriResult           pushCheck = CheckPushConstants(d, pl, "CreateComputePipeline", &desc->shader, 1);
+            if (pushCheck != VriResult_Success)
+                return pushCheck;
+            WGPUShaderModule              mod = MakeWgslModule(d->Device(), desc->shader.bytecode);
+            WGPUComputePipelineDescriptor pd  = {};
+            pd.layout                         = desc->pipelineLayout ? PL(desc->pipelineLayout)->layout : nullptr;
+            pd.compute.module                 = mod;
+            pd.compute.entryPoint             = SV(desc->shader.entryPointName ? desc->shader.entryPointName : "main");
+            WGPUComputePipeline pipe          = wgpuDeviceCreateComputePipeline(d->Device(), &pd);
             if (mod)
                 wgpuShaderModuleRelease(mod);
             if (!pipe)
@@ -1362,6 +1455,17 @@ namespace vri::wgpu
         }
 
         // ---- command recording ---------------------------------------------
+        // Sets the push-constant block kept by CmdSetConstants on the open pass, if any.
+        void SetPushConstantsOnPass(CommandBufferWGPU* c)
+        {
+            if (c->pushDataSize == 0)
+                return;
+            if (c->pass)
+                wgpuRenderPassEncoderSetImmediates(c->pass, 0, c->pushData.data(), c->pushDataSize);
+            else if (c->computePass)
+                wgpuComputePassEncoderSetImmediates(c->computePass, 0, c->pushData.data(), c->pushDataSize);
+        }
+
         // WebGPU has no implicit compute scope; VRI dispatches outside a render pass.
         // Lazily open a compute pass on first compute command and close it before any
         // encoder-level op (render pass, copy, finish) needs the encoder back.
@@ -1371,6 +1475,7 @@ namespace vri::wgpu
             {
                 WGPUComputePassDescriptor cpd = {};
                 c->computePass                = wgpuCommandEncoderBeginComputePass(c->encoder, &cpd);
+                SetPushConstantsOnPass(c);
             }
         }
         void EndComputePass(CommandBufferWGPU* c)
@@ -1435,6 +1540,7 @@ namespace vri::wgpu
             }
 
             c->pass = wgpuCommandEncoderBeginRenderPass(c->encoder, &rp);
+            SetPushConstantsOnPass(c);
         }
 
         void VRI_CALL CmdEndRendering(VriCommandBuffer* cmd)
@@ -1497,63 +1603,33 @@ namespace vri::wgpu
             else if (c->pass)
                 wgpuRenderPassEncoderSetBindGroup(c->pass, setIndex, s->bindGroup, 0, nullptr);
         }
-        // WebGPU has no push constants; emulate with a uniform buffer in the reserved bind
-        // group (see CreatePipelineLayout + the WGSL injection). The buffer + bind group are
-        // created lazily on the layout and reused; the data is uploaded via the queue.
+        // Push constants are WebGPU immediate data, set on the open pass. WebGPU clears them when a pass begins, so
+        // the block is kept here and set again by every pass that begins after it (SetPushConstantsOnPass).
         void VRI_CALL CmdSetConstants(VriCommandBuffer* cmd, uint32_t, const void* data, uint32_t size)
         {
             CommandBufferWGPU* c = CB(cmd);
             if (!c->boundLayout || !data || !size)
                 return;
-            PipelineLayoutWGPU* l = PL(c->boundLayout);
-            if (!l->hasPush)
+            const PipelineLayoutWGPU* l = PL(c->boundLayout);
+            if (l->pushSize == 0)
                 return;
-            DeviceWGPU* d = c->device;
-            if (size > l->pushSize)
+            if (size > l->pushSize || l->pushSize > c->device->MaxImmediateSize())
             {
                 const std::string message = "CmdSetConstants: " + std::to_string(size) +
-                                            " bytes exceed the pipeline layout's push-constant size of " +
-                                            std::to_string(l->pushSize) + " bytes";
-                d->ReportError(message.c_str());
+                                            " bytes do not fit the pipeline layout's push-constant size of " +
+                                            std::to_string(l->pushSize) + " bytes, at most " +
+                                            std::to_string(c->device->MaxImmediateSize()) + " on WebGPU";
+                c->device->ReportError(message.c_str());
                 return;
             }
-            // Each call binds a new ring slot, so the slot gets the whole block: [0, size) from this call and
-            // the rest as last set, which is what a partial update (size below pushSize) keeps on Vulkan.
-            // queueWriteBuffer needs a multiple of 4 bytes.
-            const uint32_t blockSize = (l->pushSize + 3u) & ~3u;
-            if (c->pushData.size() < blockSize)
-                c->pushData.resize(blockSize);
+            if (c->pushData.size() < l->immediateSize)
+                c->pushData.resize(l->immediateSize);
+            // Bytes this recording has not set are zero, not a previous recording's.
+            if (c->pushDataSize < l->immediateSize)
+                std::memset(c->pushData.data() + c->pushDataSize, 0, l->immediateSize - c->pushDataSize);
             std::memcpy(c->pushData.data(), data, size);
-            // Ring of dynamic-offset slots so per-draw push values coexist within one pass. Each
-            // slot is 256-byte aligned (the dynamic-offset granularity); the cursor wraps mod the
-            // slot count, which is far more than any frame's draw count, so an in-flight slot is
-            // never overwritten (queue writes + submits stay ordered on the queue timeline).
-            constexpr uint32_t kPushSlots = 256u;
-            constexpr uint32_t kAlign     = 256u;
-            if (!l->pushBuffer)
-            {
-                l->pushStride               = ((l->pushSize ? l->pushSize : 1u) + kAlign - 1u) & ~(kAlign - 1u);
-                WGPUBufferDescriptor bd     = {};
-                bd.usage                    = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-                bd.size                     = static_cast<uint64_t>(l->pushStride) * kPushSlots;
-                l->pushBuffer               = wgpuDeviceCreateBuffer(d->Device(), &bd);
-                WGPUBindGroupEntry e        = {};
-                e.binding                   = 0;
-                e.buffer                    = l->pushBuffer;
-                e.offset                    = 0;
-                e.size                      = l->pushStride; // dynamic offset slides this window
-                WGPUBindGroupDescriptor bgd = {};
-                bgd.layout                  = l->bindGroupLayouts[l->pushGroup];
-                bgd.entryCount              = 1;
-                bgd.entries                 = &e;
-                l->pushBindGroup            = wgpuDeviceCreateBindGroup(d->Device(), &bgd);
-            }
-            const uint32_t offset = (l->pushCursor++ % kPushSlots) * l->pushStride;
-            wgpuQueueWriteBuffer(d->Queue(), l->pushBuffer, offset, c->pushData.data(), blockSize);
-            if (c->pass)
-                wgpuRenderPassEncoderSetBindGroup(c->pass, l->pushGroup, l->pushBindGroup, 1, &offset);
-            else if (c->computePass)
-                wgpuComputePassEncoderSetBindGroup(c->computePass, l->pushGroup, l->pushBindGroup, 1, &offset);
+            c->pushDataSize = l->immediateSize;
+            SetPushConstantsOnPass(c);
         }
 
         void VRI_CALL CmdSetVertexBuffers(VriCommandBuffer*             cmd,

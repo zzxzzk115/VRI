@@ -371,6 +371,7 @@ namespace vri::wgpu
             m_desc.bufferMaxSize                 = limits.maxBufferSize;
             m_desc.constantBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment;
             m_desc.storageBufferOffsetAlignment  = limits.minStorageBufferOffsetAlignment;
+            m_maxImmediateSize                   = limits.maxImmediateSize;
         }
         m_desc.viewportMaxNum = 1;
         for (int t = 0; t < VriQueueType_Count; ++t)
@@ -387,6 +388,10 @@ namespace vri::wgpu
         // No point timestamps (see RequestDevice).
         m_desc.hasTimestampQueries        = VRI_FALSE;
         m_desc.timestampPeriodNanoseconds = 0.0f;
+        // Slang declares push constants as immediate data, behind `requires immediate_address_space;`. A browser
+        // without that WGSL language feature still creates the device; only pipelines with push constants are refused.
+        m_hasImmediates =
+            wgpuInstanceHasWGSLLanguageFeature(m_instance, WGPUWGSLLanguageFeatureName_ImmediateAddressSpace) != 0;
     }
 
     void DeviceWGPU::FillRegistry()

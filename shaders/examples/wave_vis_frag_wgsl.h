@@ -28,8 +28,8 @@ fn vertexMain(@builtin(vertex_index) vid_0 : u32) -> VSOutput_0
 
 fn Hue_0( h_0 : f32) -> vec3<f32>
 {
-    var _S1 : f32 = h_0 * 6.28319978713989258f;
-    return vec3<f32>(0.5f + 0.5f * sin(_S1), 0.5f + 0.5f * sin(_S1 + 2.09400010108947754f), 0.5f + 0.5f * sin(_S1 + 4.18900012969970703f));
+    var _S1 : f32 = h_0 * 6.2831997871398926f;
+    return vec3<f32>(0.5f + 0.5f * sin(_S1), 0.5f + 0.5f * sin(_S1 + 2.0940001010894775f), 0.5f + 0.5f * sin(_S1 + 4.189000129699707f));
 }
 
 struct pixelOutput_0
@@ -50,13 +50,13 @@ fn fragmentMain( _S2 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
     var t_0 : f32 = uParams_0.time_0;
     var _S3 : f32 = _S2.uv_1.y;
     var color_0 : vec3<f32>;
-    if(_S3 < 0.33329999446868896f)
+    if((_S3 < 0.33329999446868896f))
     {
         color_0 = Hue_0(lane_0 / 32.0f);
     }
     else
     {
-        if(_S3 < 0.66670000553131104f)
+        if((_S3 < 0.66670000553131104f))
         {
             var ramp_0 : f32 = fract(lane_0 / 32.0f + t_0 * 0.25f);
             color_0 = vec3<f32>(ramp_0, ramp_0 * 0.80000001192092896f, 1.0f - ramp_0) * vec3<f32>(0.89999997615814209f);
@@ -66,16 +66,16 @@ fn fragmentMain( _S2 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
             var _S4 : f32 = x_0 - lane_0;
             var i_0 : f32 = 0.0f;
             var bits_0 : f32 = 0.0f;
-            for(;;)
+            loop
             {
-                if(i_0 < 32.0f)
+                if((i_0 < 32.0f))
                 {
                 }
                 else
                 {
                     break;
                 }
-                if((sin((_S4 + i_0) * 0.10999999940395355f + t_0 * 2.0f + i_0 * 0.31000000238418579f)) > 0.0f)
+                if(((sin((_S4 + i_0) * 0.10999999940395355f + t_0 * 2.0f + i_0 * 0.31000000238418579f)) > 0.0f))
                 {
                     bits_0 = bits_0 + 1.0f;
                 }
@@ -84,9 +84,9 @@ fn fragmentMain( _S2 : pixelInput_0, @builtin(position) position_1 : vec4<f32>) 
             color_0 = Hue_0(bits_0 / 32.0f * 0.69999998807907104f + 0.15000000596046448f) * vec3<f32>(0.85000002384185791f);
         }
     }
-    if((fract(_S3 * 3.0f)) < 0.01499999966472387f)
+    if(((fract(_S3 * 3.0f)) < 0.014999999664723873f))
     {
-        color_0 = vec3<f32>(0.05000000074505806f, 0.05000000074505806f, 0.07999999821186066f);
+        color_0 = vec3<f32>(0.05000000074505806f, 0.05000000074505806f, 0.079999998211860657f);
     }
     var _S5 : pixelOutput_0 = pixelOutput_0( vec4<f32>(color_0, 1.0f) );
     return _S5;

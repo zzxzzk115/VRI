@@ -31,7 +31,7 @@ fn Plasma_0( uv_1 : vec2<f32>,  t_0 : f32) -> vec3<f32>
     var _S1 : f32 = uv_1.x;
     var _S2 : f32 = uv_1.y;
     var _S3 : vec3<f32> = vec3<f32>(0.5f);
-    return _S3 + _S3 * cos(vec3<f32>(0.0f, 2.0f, 4.0f) + vec3<f32>(((sin(_S1 * 10.0f + t_0) + sin(_S2 * 10.0f + t_0 * 1.29999995231628418f) + sin((_S1 + _S2) * 10.0f + t_0 * 0.69999998807907104f) + sin(length(uv_1 - vec2<f32>(0.5f)) * 16.0f - t_0 * 1.5f)) * 1.20000004768371582f)));
+    return _S3 + _S3 * cos(vec3<f32>(0.0f, 2.0f, 4.0f) + vec3<f32>(((sin(_S1 * 10.0f + t_0) + sin(_S2 * 10.0f + t_0 * 1.2999999523162842f) + sin((_S1 + _S2) * 10.0f + t_0 * 0.69999998807907104f) + sin(length(uv_1 - vec2<f32>(0.5f)) * 16.0f - t_0 * 1.5f)) * 1.2000000476837158f)));
 }
 
 struct pixelOutput_0

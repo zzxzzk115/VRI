@@ -7,6 +7,7 @@
 #include <vri/vri.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace
@@ -112,4 +113,73 @@ TEST_CASE("VRI Validation flags a draw issued outside a render pass")
 
     c.DestroyCommandAllocator(alloc);
     vriDestroyDevice(dev);
+}
+
+namespace
+{
+    struct PushWarnings
+    {
+        std::vector<std::string> messages;
+    };
+    void VRI_CALL OnPushWarning(void* userArg, VriMessageSeverity severity, const char* message)
+    {
+        if (severity == VriMessageSeverity_Warning && std::string(message).starts_with("CreatePipelineLayout"))
+            static_cast<PushWarnings*>(userArg)->messages.emplace_back(message);
+    }
+} // namespace
+
+// WebGPU immediate data holds at most 64 bytes. Validation warns about a larger push-constant block on every backend,
+// WebGPU included, and the layout is still created; WebGPU refuses pipelines with it later.
+TEST_CASE("VRI Validation warns about a push-constant block larger than WebGPU's 64 bytes")
+{
+    int ran = 0;
+    for (const auto api : {VriGraphicsAPI_Vulkan,
+                           VriGraphicsAPI_D3D12,
+                           VriGraphicsAPI_OpenGL,
+                           VriGraphicsAPI_Metal,
+                           VriGraphicsAPI_WebGPU})
+    {
+        PushWarnings               warnings;
+        const VriCallbackInterface cb {&warnings, OnPushWarning};
+        VriDeviceCreationDesc      dc = vriDefaultDeviceCreationDesc();
+        dc.graphicsAPI                = api;
+        dc.enableValidation           = VRI_TRUE;
+        dc.callbackInterface          = &cb;
+        VriDevice* dev                = nullptr;
+        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+        {
+            MESSAGE("backend unavailable: " << static_cast<int>(api));
+            continue;
+        }
+        ++ran;
+        VriCoreInterface c {};
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+
+        for (const uint32_t size : {64u, 80u})
+        {
+            warnings.messages.clear();
+            VriPushConstantDesc pcd {};
+            pcd.size         = size;
+            pcd.shaderStages = VriShaderStage_Vertex;
+            VriPipelineLayoutDesc ld {};
+            ld.pushConstants          = &pcd;
+            ld.pushConstantNum        = 1;
+            VriPipelineLayout* layout = nullptr;
+            CHECK(c.CreatePipelineLayout(dev, &ld, &layout) == VriResult_Success);
+            if (size == 64u)
+            {
+                CHECK(warnings.messages.empty());
+            }
+            else
+            {
+                REQUIRE(warnings.messages.size() == 1);
+                CHECK(warnings.messages[0] ==
+                      "CreatePipelineLayout: the push-constant block is 80 bytes; WebGPU immediate data holds at most "
+                      "64 bytes, so a pipeline with this layout fails on WebGPU");
+            }
+            c.DestroyPipelineLayout(layout);
+        }
+        vriDestroyDevice(dev);
+    }
+    CHECK(ran > 0);
 }

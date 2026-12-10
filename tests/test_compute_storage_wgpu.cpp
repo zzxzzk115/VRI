@@ -1,7 +1,7 @@
 // WebGPU compute with push constants and typed storage textures: one dispatch reads and writes an r32float
 // image (read_write, core WebGPU) and writes an rgba16float image (write-only), with a push-constant value,
 // through a layout that names every stage as layouts written for the other backends do. Both images are read
-// back and checked. The WGSL is what Slang emits: an undecorated `var<uniform>` push block.
+// back and checked. The WGSL is what Slang emits: the push block as immediate data (`var<immediate>`).
 #include <doctest/doctest.h>
 
 #include <vri/vri.h>
@@ -14,11 +14,12 @@ namespace
     constexpr uint32_t kW = 64; // 64 r32 texels and 32 rgba16 texels fill one 256-byte row each.
     constexpr uint32_t kH = 2;
 
-    constexpr char kShader[] = R"(struct Push
+    constexpr char kShader[] = R"(requires immediate_address_space;
+struct Push
 {
     value : f32,
 };
-var<uniform> push : Push;
+var<immediate> push : Push;
 @group(0) @binding(0) var depth : texture_storage_2d<r32float, read_write>;
 @group(0) @binding(1) var color : texture_storage_2d<rgba16float, write>;
 
@@ -232,11 +233,12 @@ fn computeMain(@builtin(global_invocation_id) id : vec3<u32>)
     textureStore(copied, id.xy, vec4<f32>(textureLoad(source, id.xy, 0).x, 0.0, 0.0, 0.0));
 }
 )";
-    constexpr char kSceneShader[] = R"(struct Push
+    constexpr char kSceneShader[] = R"(requires immediate_address_space;
+struct Push
 {
     depth : f32,
 };
-var<uniform> push : Push;
+var<immediate> push : Push;
 
 @vertex
 fn vertexMain(@builtin(vertex_index) id : u32) -> @builtin(position) vec4<f32>

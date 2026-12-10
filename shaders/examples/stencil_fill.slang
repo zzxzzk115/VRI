@@ -2,9 +2,21 @@
 // pipeline's stencil state (compareOp Always, passOp Replace, ref 1) - stamp stencil = 1 wherever
 // the object covers. The OUTLINE pass then redraws each object slightly enlarged and keeps only
 // the fragments where stencil != 1 (the rim outside the body). Per-object model is a push constant
-// (the same per-draw push path every backend supports, incl. WebGPU's dynamic-offset ring).
-struct Push { float4x4 model; };
+// (the same per-draw push path every backend supports).
+// The model matrix is pushed as its four rows: WebGPU immediate data holds no matrices or arrays.
+struct Push
+{
+    float4 modelRow0;
+    float4 modelRow1;
+    float4 modelRow2;
+    float4 modelRow3;
+};
 [[vk::push_constant]] ConstantBuffer<Push> pc;
+
+float4x4 pushedModel()
+{
+    return float4x4(pc.modelRow0, pc.modelRow1, pc.modelRow2, pc.modelRow3);
+}
 
 // Pinned to register(b0): Slang compiles each entry point as its own DXBC blob and could otherwise
 // place a cbuffer used in both stages at different registers (it collides with the push constant).
@@ -31,9 +43,9 @@ struct VSOutput
 VSOutput vertexMain(VSInput i)
 {
     VSOutput o;
-    float4 wp = mul(pc.model, float4(i.position, 1.0));
+    float4 wp = mul(pushedModel(), float4(i.position, 1.0));
     o.position = mul(u.viewProj, wp);
-    o.worldNormal = mul((float3x3)pc.model, i.normal); // model is translate*rotate (orthonormal 3x3)
+    o.worldNormal = mul((float3x3)pushedModel(), i.normal); // model is translate*rotate (orthonormal 3x3)
     return o;
 }
 

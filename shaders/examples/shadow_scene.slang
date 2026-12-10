@@ -9,8 +9,20 @@
 // The constant buffer is pinned to register(b0): Slang compiles each entry point as its own DXBC
 // blob and can assign a cbuffer used in both stages to different registers, so pinning keeps it
 // identical (b0) across the vertex + fragment shaders (else it collides with the push constant).
-struct Push { float4x4 model; };
+// The model matrix is pushed as its four rows: WebGPU immediate data holds no matrices or arrays.
+struct Push
+{
+    float4 modelRow0;
+    float4 modelRow1;
+    float4 modelRow2;
+    float4 modelRow3;
+};
 [[vk::push_constant]] ConstantBuffer<Push> pc;
+
+float4x4 pushedModel()
+{
+    return float4x4(pc.modelRow0, pc.modelRow1, pc.modelRow2, pc.modelRow3);
+}
 
 struct Scene
 {
@@ -20,7 +32,7 @@ struct Scene
     float4   params;   // x: depthBias  y: 1/shadowSize  z: clipZeroToOne  w: ambient
 };
 [[vk::binding(0, 0)]] ConstantBuffer<Scene> u : register(b0);
-[[vk::binding(1, 0)]] Texture2D<float> shadowMap;            // depth texture (sampleType = Depth)
+[[vk::binding(1, 0)]] DepthTexture2D shadowMap;             // depth texture (sampleType = Depth; WGSL texture_depth_2d)
 [[vk::binding(2, 0)]] SamplerComparisonState shadowSampler; // comparison sampler (PCF)
 
 struct VSInput
@@ -39,10 +51,10 @@ struct VSOutput
 VSOutput vertexMain(VSInput i)
 {
     VSOutput o;
-    float4 wp = mul(pc.model, float4(i.position, 1.0));
+    float4 wp = mul(pushedModel(), float4(i.position, 1.0));
     o.position = mul(u.camViewProj, wp);
     o.lightClip = mul(u.lightViewProj, wp);
-    o.worldNormal = mul((float3x3)pc.model, i.normal); // models are translate*rotate (orthonormal)
+    o.worldNormal = mul((float3x3)pushedModel(), i.normal); // models are translate*rotate (orthonormal)
     return o;
 }
 
