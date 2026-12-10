@@ -287,7 +287,10 @@ them on reset or destruction.
     without that feature; only pipelines with push constants are refused. Chrome's release notes list the feature
     for Chrome 149–150 ([New in WebGPU 149–150](https://developer.chrome.com/blog/new-in-webgpu-149-150)); no
     browser was tested for it. WebGPU clears immediate data when a pass begins, so every pass VRI begins sets the
-    last block `CmdSetConstants` gave again.
+    last block `CmdSetConstants` gave again. Each recording starts with no block, and bytes a recording has not set
+    are zero. A draw or dispatch before any `CmdSetConstants` in its recording is a WebGPU validation error, and the
+    command buffer does not execute (Dawn `src/dawn/native/CommandBufferStateTracker.cpp` at `dfc836b2`: "Required
+    immediate data at offset … was not set"); on the other backends the values are undefined.
 - **Bindless** is exposed uniformly: where the backend lacks the hardware feature, VRI provides a transparent
   fallback (a texture-array path) that produces the same result.
 - **Ray tracing** is hardware-accelerated on Vulkan & Direct3D 12 (ray query *and* a full

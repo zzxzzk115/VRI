@@ -70,9 +70,10 @@ namespace vri::wgpu
         std::vector<WGPUBuffer> tempUploads;
         // CmdBeginRendering's color attachments, refilled on each pass so a steady frame allocates nothing.
         std::vector<WGPURenderPassColorAttachment> colorAttachments;
-        // The push-constant block set so far: its first pushDataSize bytes (pushData only grows). WebGPU clears
-        // immediate data at the start of every pass, so each pass begins by setting the block again, and a partial
-        // CmdSetConstants keeps the rest as last set.
+        // The push-constant block this recording has set: its first pushDataSize bytes (pushData only grows;
+        // BeginCommandBuffer resets pushDataSize to 0). WebGPU clears immediate data at the start of every pass, so
+        // each pass begins by setting the block again. Within one recording a partial CmdSetConstants keeps the rest
+        // as last set; bytes the recording never set are zero.
         std::vector<uint8_t> pushData;
         uint32_t             pushDataSize;
     };

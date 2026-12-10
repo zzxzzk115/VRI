@@ -595,6 +595,207 @@ fn fragmentMain() -> @location(0) vec4<f32>
         }
         return false;
     }
+
+    // What the second recording of RecordTwice sets before its draw.
+    enum class SecondRecording
+    {
+        eNoConstants,     // nothing
+        eFirstColumnOnly, // the first 16 of the 64 bytes
+    };
+
+    struct RecordTwiceResult
+    {
+        bool ran         = false;
+        bool firstGreen  = false;
+        bool secondGreen = false;
+    };
+
+    // Records the triangle_push_columns draw into one WebGPU command buffer twice, submitting and reading back the
+    // center pixel after each recording. The first recording pushes the identity transform; the second pushes what
+    // `second` says. Errors reach `messages`.
+    RecordTwiceResult RecordTwice(Messages& messages, SecondRecording second)
+    {
+        RecordTwiceResult          result;
+        const VriCallbackInterface callback {&messages, CollectErrors};
+        VriDeviceCreationDesc      dc = vriDefaultDeviceCreationDesc();
+        dc.coordinates.clipSpaceY     = VriClipSpaceY_Up;
+        dc.graphicsAPI                = VriGraphicsAPI_WebGPU;
+        dc.callbackInterface          = &callback;
+        VriDevice* dev                = nullptr;
+        if (vriCreateDevice(&dc, &dev) != VriResult_Success)
+            return result;
+        result.ran = true;
+
+        VriCoreInterface c {};
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+        VriQueue* queue = nullptr;
+        REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
+
+        VriTextureDesc td {};
+        td.type                    = VriTextureType_2D;
+        td.format                  = VriFormat_RGBA8_UNORM;
+        td.width                   = kW;
+        td.height                  = kH;
+        td.depth                   = 1;
+        td.mipNum                  = 1;
+        td.layerNum                = 1;
+        td.sampleNum               = 1;
+        td.usage                   = VriTextureUsage_ColorAttachment | VriTextureUsage_TransferSrc;
+        td.memoryLocation          = VriMemoryLocation_Device;
+        td.clearValue.color.f32[3] = 1.0f;
+        VriTexture* color          = nullptr;
+        REQUIRE(c.CreateTexture(dev, &td, &color) == VriResult_Success);
+        VriTextureViewDesc cvd {};
+        cvd.texture              = color;
+        cvd.viewType             = VriTextureViewType_2D;
+        cvd.aspect               = VriImageAspect_Color;
+        VriDescriptor* colorView = nullptr;
+        REQUIRE(c.CreateTextureView(dev, &cvd, &colorView) == VriResult_Success);
+
+        VriBufferDesc rbd {};
+        rbd.size           = static_cast<uint64_t>(kW) * kH * 4;
+        rbd.usage          = VriBufferUsage_TransferDst;
+        rbd.memoryLocation = VriMemoryLocation_HostReadback;
+        // One readback buffer per recording: a command buffer WebGPU refuses does not execute, and a new WebGPU buffer
+        // is zero, so the second readback cannot show the first recording's pixels.
+        VriBuffer* readbacks[2] = {};
+        REQUIRE(c.CreateBuffer(dev, &rbd, &readbacks[0]) == VriResult_Success);
+        REQUIRE(c.CreateBuffer(dev, &rbd, &readbacks[1]) == VriResult_Success);
+
+        VriPushConstantDesc pcd {};
+        pcd.size         = 64;
+        pcd.shaderStages = VriShaderStage_Vertex;
+        VriPipelineLayoutDesc ld {};
+        ld.pushConstants          = &pcd;
+        ld.pushConstantNum        = 1;
+        ld.shaderStages           = VriShaderStage_Vertex | VriShaderStage_Fragment;
+        VriPipelineLayout* layout = nullptr;
+        REQUIRE(c.CreatePipelineLayout(dev, &ld, &layout) == VriResult_Success);
+
+        VriShaderDesc sh[2] {};
+        sh[0].stage          = VriShaderStage_Vertex;
+        sh[0].bytecode       = g_trianglePushColumnsWgsl;
+        sh[0].bytecodeSize   = sizeof(g_trianglePushColumnsWgsl);
+        sh[0].entryPointName = "vertexMain";
+        sh[1].stage          = VriShaderStage_Fragment;
+        sh[1].bytecode       = g_trianglePushColumnsWgsl;
+        sh[1].bytecodeSize   = sizeof(g_trianglePushColumnsWgsl);
+        sh[1].entryPointName = "fragmentMain";
+        VriColorAttachmentDesc ca {};
+        ca.format         = VriFormat_RGBA8_UNORM;
+        ca.colorWriteMask = VriColorWrite_RGBA;
+        VriGraphicsPipelineDesc pd {};
+        pd.pipelineLayout          = layout;
+        pd.shaders                 = sh;
+        pd.shaderNum               = 2;
+        pd.inputAssembly.topology  = VriPrimitiveTopology_TriangleList;
+        pd.rasterization.cullMode  = VriCullMode_None;
+        pd.rasterization.lineWidth = 1.0f;
+        pd.multisample.sampleNum   = 1;
+        pd.outputMerger.colors     = &ca;
+        pd.outputMerger.colorNum   = 1;
+        VriPipeline* pipeline      = nullptr;
+        REQUIRE(c.CreateGraphicsPipeline(dev, &pd, &pipeline) == VriResult_Success);
+
+        VriCommandAllocator* alloc = nullptr;
+        REQUIRE(c.CreateCommandAllocator(dev, VriQueueType_Graphics, &alloc) == VriResult_Success);
+        VriCommandBuffer* cmd = nullptr;
+        REQUIRE(c.CreateCommandBuffer(alloc, &cmd) == VriResult_Success);
+        VriFence* fence = nullptr;
+        REQUIRE(c.CreateFence(dev, 0, &fence) == VriResult_Success);
+
+        const Mat4 identity = Identity();
+        for (uint64_t recording = 1; recording <= 2; ++recording)
+        {
+            c.ResetCommandAllocator(alloc);
+            REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+            VriTextureBarrierDesc tb {};
+            tb.texture       = color;
+            tb.before.layout = VriLayout_Undefined;
+            tb.before.stages = VriPipelineStage_None;
+            tb.after.access  = VriAccess_ColorAttachmentWrite;
+            tb.after.layout  = VriLayout_ColorAttachment;
+            tb.after.stages  = VriPipelineStage_ColorAttachmentOutput;
+            tb.aspect        = VriImageAspect_Color;
+            VriBarrierGroupDesc g {};
+            g.textures   = &tb;
+            g.textureNum = 1;
+            c.CmdBarrier(cmd, &g);
+
+            VriAttachmentDesc rt {};
+            rt.view                    = colorView;
+            rt.loadOp                  = VriAttachmentLoadOp_Clear;
+            rt.storeOp                 = VriAttachmentStoreOp_Store;
+            rt.clearValue.color.f32[3] = 1.0f;
+            VriAttachmentsDesc att {};
+            att.colors            = &rt;
+            att.colorNum          = 1;
+            att.renderArea.width  = kW;
+            att.renderArea.height = kH;
+            att.layerNum          = 1;
+            c.CmdBeginRendering(cmd, &att);
+            VriViewport vp {0, 0, static_cast<float>(kW), static_cast<float>(kH), 0, 1};
+            c.CmdSetViewports(cmd, &vp, 1);
+            VriRect sc {0, 0, kW, kH};
+            c.CmdSetScissors(cmd, &sc, 1);
+            c.CmdSetPipeline(cmd, pipeline);
+            c.CmdSetPipelineLayout(cmd, layout);
+            if (recording == 1)
+                c.CmdSetConstants(cmd, 0, identity.m, sizeof(identity.m));
+            else if (second == SecondRecording::eFirstColumnOnly)
+                c.CmdSetConstants(cmd, 0, identity.m, sizeof(float) * 4);
+            VriDrawDesc draw {};
+            draw.vertexNum   = 3;
+            draw.instanceNum = 1;
+            c.CmdDraw(cmd, &draw);
+            c.CmdEndRendering(cmd);
+
+            tb.before       = tb.after;
+            tb.after.access = VriAccess_CopySourceRead;
+            tb.after.layout = VriLayout_CopySource;
+            tb.after.stages = VriPipelineStage_Transfer;
+            c.CmdBarrier(cmd, &g);
+            VriBufferTextureCopyDesc tc {};
+            tc.texture.aspect   = VriImageAspect_Color;
+            tc.texture.layerNum = 1;
+            VriBuffer* readback = readbacks[recording - 1];
+            c.CmdReadbackTextureToBuffer(cmd, readback, color, &tc);
+            REQUIRE(c.EndCommandBuffer(cmd) == VriResult_Success);
+
+            VriFenceSubmitDesc signal {};
+            signal.fence = fence;
+            signal.value = recording;
+            VriQueueSubmitDesc submit {};
+            submit.commandBuffers   = &cmd;
+            submit.commandBufferNum = 1;
+            submit.signalFences     = &signal;
+            submit.signalFenceNum   = 1;
+            c.QueueSubmit(queue, &submit);
+            c.Wait(fence, recording);
+
+            const uint8_t* px = static_cast<const uint8_t*>(c.MapBuffer(readback, 0, rbd.size));
+            REQUIRE(px != nullptr);
+            const uint32_t o     = ((kH / 2) * kW + (kW / 2)) * 4;
+            const bool     green = (px[o + 1] == 255 && px[o + 0] < 128 && px[o + 2] < 128);
+            c.UnmapBuffer(readback);
+            if (recording == 1)
+                result.firstGreen = green;
+            else
+                result.secondGreen = green;
+        }
+
+        c.DeviceWaitIdle(dev);
+        c.DestroyFence(fence);
+        c.DestroyCommandAllocator(alloc);
+        c.DestroyPipeline(pipeline);
+        c.DestroyPipelineLayout(layout);
+        c.DestroyBuffer(readbacks[0]);
+        c.DestroyBuffer(readbacks[1]);
+        c.DestroyDescriptor(colorView);
+        c.DestroyTexture(color);
+        vriDestroyDevice(dev);
+        return result;
+    }
 } // namespace
 
 // WebGPU passes push constants as immediate data: at most maxImmediateSize (64) bytes, and no matrices or arrays. A
@@ -653,4 +854,43 @@ TEST_CASE("WebGPU refuses push constants that immediate data cannot hold, and on
     CHECK(messages.errors.empty());
 
     vriDestroyDevice(dev);
+}
+
+// A recording starts with no push constants. WebGPU sets the block again at every pass start, so a command buffer
+// recorded again must not carry the previous recording's block: a draw that sets nothing is a WebGPU validation error
+// (Dawn: "Required immediate data ... was not set") and draws nothing, rather than drawing with the old values.
+TEST_CASE("WebGPU: a command buffer recorded again does not reuse the previous recording's push constants")
+{
+    Messages                messages;
+    const RecordTwiceResult r = RecordTwice(messages, SecondRecording::eNoConstants);
+    if (!r.ran)
+    {
+        std::fprintf(stderr, "[pushtest] WebGPU: unavailable (skipped)\n");
+        return;
+    }
+    for (const std::string& m : messages.errors)
+        std::fprintf(stderr, "[pushtest] WebGPU error after recording without constants: %s\n", m.c_str());
+    CHECK(r.firstGreen);
+    CHECK_FALSE(r.secondGreen);
+    CHECK_FALSE(messages.errors.empty());
+    CHECK(AnyContains(messages.errors, "immediate"));
+}
+
+// Within one recording a partial update keeps the rest of the block; bytes the recording never set are zero. Only the
+// first column of the identity is set again, so the zeroed other columns give w = 0 and the triangle disappears;
+// the previous recording's columns would draw it again.
+TEST_CASE("WebGPU: a partial push-constant update in a new recording leaves the other bytes zero")
+{
+    Messages                messages;
+    const RecordTwiceResult r = RecordTwice(messages, SecondRecording::eFirstColumnOnly);
+    if (!r.ran)
+    {
+        std::fprintf(stderr, "[pushtest] WebGPU: unavailable (skipped)\n");
+        return;
+    }
+    for (const std::string& m : messages.errors)
+        std::fprintf(stderr, "[pushtest] unexpected WebGPU error: %s\n", m.c_str());
+    CHECK(r.firstGreen);
+    CHECK_FALSE(r.secondGreen);
+    CHECK(messages.errors.empty());
 }

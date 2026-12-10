@@ -427,6 +427,9 @@ namespace vri::wgpu
             c->pass        = nullptr;
             c->computePass = nullptr;
             c->finished    = nullptr;
+            // A recording starts with no push constants, as on the other backends; the previous recording's block
+            // would otherwise be set again at every pass start (pushData keeps its capacity).
+            c->pushDataSize = 0;
             return c->encoder ? VriResult_Success : VriResult_Failure;
         }
 
@@ -1621,6 +1624,9 @@ namespace vri::wgpu
             }
             if (c->pushData.size() < l->immediateSize)
                 c->pushData.resize(l->immediateSize);
+            // Bytes this recording has not set are zero, not a previous recording's.
+            if (c->pushDataSize < l->immediateSize)
+                std::memset(c->pushData.data() + c->pushDataSize, 0, l->immediateSize - c->pushDataSize);
             std::memcpy(c->pushData.data(), data, size);
             c->pushDataSize = l->immediateSize;
             SetPushConstantsOnPass(c);
