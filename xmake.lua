@@ -2,7 +2,7 @@
 set_project("VRI")
 
 -- set project version
-set_version("0.4.0")
+set_version("0.5.0")
 
 -- set language version: C++ 23
 set_languages("cxx23")
