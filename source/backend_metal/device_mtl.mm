@@ -127,8 +127,8 @@ namespace vri::mtl
                 const auto* native = static_cast<const VriMetalCreateInfo*>(desc.nativeCreateInfo);
                 if (native->api != VriGraphicsAPI_Metal || !native->device)
                     return VriResult_InvalidArgument;
-                // Retained: the destructor releases m_device, as it does the system default device.
-                m_device = [static_cast<id<MTLDevice>>(native->device) retain];
+                // Retained below like the system default device; the destructor releases it.
+                m_device = static_cast<id<MTLDevice>>(native->device);
             }
             else
             {
