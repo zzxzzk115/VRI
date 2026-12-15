@@ -70,6 +70,14 @@ typedef struct VriVulkanCreateHooks
     void* physicalDevice; /* VkPhysicalDevice OpenXR mandates (xrGetVulkanGraphicsDevice2KHR); NULL = VRI picks */
 } VriVulkanCreateHooks;
 
+/* Select an existing Metal device, e.g. the device required by OpenXR.
+ * The backend retains the device for its lifetime and creates its own queues. */
+typedef struct VriMetalCreateInfo
+{
+    VriGraphicsAPI api; /* must be VriGraphicsAPI_Metal */
+    void* device; /* id<MTLDevice> */
+} VriMetalCreateInfo;
+
 typedef struct VriInteropInterface
 {
     VriResult (VRI_CALL *GetDeviceNativeHandles)(const VriDevice* device, VriDeviceNativeHandles* out);

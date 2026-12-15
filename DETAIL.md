@@ -350,6 +350,11 @@ them on reset or destruction.
   OpenXR — the opt-in `example-openxr` (`--vri_build_openxr=y`) links the loader and renders both eyes
   in one multiview pass; verified rendering on the Meta XR Simulator. Needs an OpenXR runtime to run,
   so it is never built in CI.
+  **Metal** implements the same interface for `XR_KHR_metal_enable`: `GetDeviceNativeHandles` returns
+  the `id<MTLDevice>` and the `id<MTLCommandQueue>` that an `XrGraphicsBindingMetalKHR` takes, and
+  `WrapTexture` wraps an OpenXR swapchain `id<MTLTexture>` (2D, or a 2D array whose length matches
+  `layerNum`). `nativeCreateInfo` may point at a `VriMetalCreateInfo` holding the device that
+  `xrGetMetalGraphicsRequirementsKHR` returns; without one the backend uses the system default device.
 - **GPU timestamp queries** (`ext/vri_ext_query.h`) record the GPU clock at points in a command
   buffer and resolve the ticks into a buffer; scale by `VriDeviceDesc::timestampPeriodNanoseconds`
   for nanoseconds. The basis of a GPU profiler — see `example-profiler`. On **Vulkan**, **Direct3D
