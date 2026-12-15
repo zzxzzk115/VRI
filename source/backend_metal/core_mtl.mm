@@ -2339,8 +2339,74 @@ namespace vri::mtl
             return t;
         }
 
+        VriResult VRI_CALL GetDeviceNativeHandles(const VriDevice* device, VriDeviceNativeHandles* out)
+        {
+            if (!device || !out) return VriResult_InvalidArgument;
+            const DeviceMTL* d = Dev(device);
+            *out = {};
+            out->api = VriGraphicsAPI_Metal;
+            out->u.metal.device = d->Device();
+            out->u.metal.commandQueue = d->Queue();
+            return VriResult_Success;
+        }
+
+        void* VRI_CALL GetQueueNativeHandle(const VriQueue* queue)
+        {
+            return queue ? reinterpret_cast<const QueueMTL*>(queue)->queue : nullptr;
+        }
+
+        void* VRI_CALL GetTextureNativeHandle(const VriTexture* texture)
+        {
+            return texture ? reinterpret_cast<const TextureMTL*>(texture)->texture : nullptr;
+        }
+
+        void* VRI_CALL GetBufferNativeHandle(const VriBuffer* buffer)
+        {
+            return buffer ? reinterpret_cast<const BufferMTL*>(buffer)->buffer : nullptr;
+        }
+
+        VriResult VRI_CALL WrapTexture(VriDevice* device, const VriWrapTextureDesc* desc, VriTexture** out)
+        {
+            if (!device || !desc || !desc->nativeTexture || !out) return VriResult_InvalidArgument;
+            DeviceMTL* d = Dev(device);
+            id<MTLTexture> native = static_cast<id<MTLTexture>>(desc->nativeTexture);
+            const auto& requested = desc->desc;
+            // A 2D texture, or a 2D array whose layers match (an OpenXR swapchain holding both
+            // eyes), single-sampled and without mips, on this device and in the requested format.
+            const uint32_t layers = requested.layerNum ? requested.layerNum : 1u;
+            const bool shapeMatches =
+                (requested.type == VriTextureType_2D && layers == 1 && native.textureType == MTLTextureType2D) ||
+                (requested.type == VriTextureType_2DArray && native.textureType == MTLTextureType2DArray &&
+                 native.arrayLength == layers);
+            if (native.device != d->Device() || native.pixelFormat != ToMtlFormat(requested.format) ||
+                native.width != requested.width || native.height != requested.height || !shapeMatches ||
+                (requested.mipNum && requested.mipNum != 1) || (requested.sampleNum && requested.sampleNum != 1))
+                return VriResult_InvalidArgument;
+            auto* t = new TextureMTL {};
+            t->device = d;
+            t->texture = native;
+            t->format = requested.format;
+            t->mtlFormat = native.pixelFormat;
+            t->type = requested.type;
+            t->width = requested.width;
+            t->height = requested.height;
+            t->depth = 1;
+            t->mipNum = 1;
+            t->layerNum = layers;
+            t->sampleNum = 1;
+            t->texelSize = TexelSize(requested.format);
+            t->owned = false;
+            *out = ToHandle(t);
+            return VriResult_Success;
+        }
+
+        const VriInteropInterface g_interopMTL = {
+            GetDeviceNativeHandles, GetQueueNativeHandle, GetTextureNativeHandle, GetBufferNativeHandle, WrapTexture
+        };
+
         const VriCoreInterface g_coreMTL = MakeTable();
     } // namespace
 
     const VriCoreInterface* GetCoreInterfaceMTL() { return &g_coreMTL; }
+    const VriInteropInterface* GetInteropInterfaceMTL() { return &g_interopMTL; }
 } // namespace vri::mtl

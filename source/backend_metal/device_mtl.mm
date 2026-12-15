@@ -121,10 +121,19 @@ namespace vri::mtl
 
         @autoreleasepool
         {
-            // MTLCreateSystemDefaultDevice picks the system's preferred GPU (the only
-            // device on Apple Silicon). adapterIndex selection across MTLCopyAllDevices
-            // is a desktop-Intel nicety we skip for the arm64 MVP.
-            m_device = MTLCreateSystemDefaultDevice();
+            // OpenXR requires the device returned by its Metal graphics requirements.
+            if (desc.nativeCreateInfo)
+            {
+                const auto* native = static_cast<const VriMetalCreateInfo*>(desc.nativeCreateInfo);
+                if (native->api != VriGraphicsAPI_Metal || !native->device)
+                    return VriResult_InvalidArgument;
+                // Retained below like the system default device; the destructor releases it.
+                m_device = static_cast<id<MTLDevice>>(native->device);
+            }
+            else
+            {
+                m_device = MTLCreateSystemDefaultDevice();
+            }
             if (!m_device)
             {
                 ReportError("MTLCreateSystemDefaultDevice returned nil");
@@ -275,6 +284,7 @@ namespace vri::mtl
     void DeviceMTL::FillRegistry()
     {
         m_registry.Register(VRI_INTERFACE_CORE, GetCoreInterfaceMTL(), sizeof(VriCoreInterface));
+        m_registry.Register(VRI_INTERFACE_INTEROP, GetInteropInterfaceMTL(), sizeof(VriInteropInterface));
         m_registry.Register(VRI_INTERFACE_SWAPCHAIN, GetSwapChainInterfaceMTL(), sizeof(VriSwapChainInterface));
         m_registry.Register(VRI_INTERFACE_QUERY, GetQueryInterfaceMTL(), sizeof(VriQueryInterface));
         m_registry.Register(
