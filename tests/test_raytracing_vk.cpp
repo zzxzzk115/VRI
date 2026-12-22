@@ -8,9 +8,11 @@
 
 #include <vri/vri.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
+#include "cluster_scene.h"
 #include "shaders/tests/rt_triangle_spv.h" // g_rtTriangleSpv (raygen/miss/closesthit)
 
 namespace
@@ -29,7 +31,7 @@ namespace
         }
     };
 
-    bool InitVk(Vk& vk)
+    bool InitVk(Vk& vk, bool clustered = false)
     {
         VriDeviceCreationDesc desc  = vriDefaultDeviceCreationDesc();
         desc.coordinates.clipSpaceY = VriClipSpaceY_Up;
@@ -37,6 +39,8 @@ namespace
         desc.enableValidation       = VRI_TRUE;
         desc.bestEffort             = VRI_TRUE;
         desc.enabledFeatures        = VriFeature_RayTracing;
+        if (clustered)
+            desc.enabledFeatures |= VriFeature_ClusterAccelerationStructure;
         if (vriCreateDevice(&desc, &vk.device) != VriResult_Success)
             return false;
         return vriGetInterface(vk.device, VRI_INTERFACE_CORE, sizeof(vk.core), &vk.core) == VriResult_Success;
@@ -75,8 +79,11 @@ TEST_CASE("Vulkan RT: interface availability tracks the reported capability")
 
 TEST_CASE("Vulkan RT: trace a triangle into a storage image")
 {
+    bool clustered = false;
+    SUBCASE("triangle BLAS") {}
+    SUBCASE("cluster BLAS") { clustered = true; }
     Vk vk;
-    if (!InitVk(vk))
+    if (!InitVk(vk, clustered))
     {
         MESSAGE("Vulkan unavailable - skipping RT test");
         return;
@@ -94,6 +101,18 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     VriRayTracingInterface rt {};
     REQUIRE(vriGetInterface(dev, VRI_INTERFACE_RAYTRACING, sizeof(rt), &rt) == VriResult_Success);
 
+    ClusterScene scene;
+    if (clustered)
+    {
+        if (!dd->hasClusterAccelerationStructure)
+        {
+            MESSAGE("cluster acceleration structures unavailable - skipping");
+            return;
+        }
+        REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE, sizeof(scene.api), &scene.api) ==
+                VriResult_Success);
+    }
+
     VriQueue* queue = nullptr;
     REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
 
@@ -109,8 +128,10 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     c.UnmapBuffer(vbuf);
 
     VriBufferDesc ibDesc {};
-    ibDesc.size           = sizeof(AsInstance);
-    ibDesc.usage          = VriBufferUsage_AccelerationBuildInput;
+    ibDesc.size  = sizeof(AsInstance);
+    ibDesc.usage = VriBufferUsage_AccelerationBuildInput;
+    if (clustered)
+        ibDesc.usage |= VriBufferUsage_StorageBuffer;
     ibDesc.memoryLocation = VriMemoryLocation_HostUpload;
     VriBuffer* ibuf       = nullptr;
     REQUIRE(c.CreateBuffer(dev, &ibDesc, &ibuf) == VriResult_Success);
@@ -129,7 +150,8 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     blasDesc.geometryCount         = 1;
     blasDesc.geometries            = &blasGeom;
     VriAccelerationStructure* blas = nullptr;
-    REQUIRE(rt.CreateAccelerationStructure(dev, &blasDesc, &blas) == VriResult_Success);
+    if (!clustered)
+        REQUIRE(rt.CreateAccelerationStructure(dev, &blasDesc, &blas) == VriResult_Success);
 
     // instance referencing the BLAS (identity transform, cull disabled)
     AsInstance inst {};
@@ -138,7 +160,7 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     inst.transform[10]              = 1.0f;
     inst.instanceCustomIndexAndMask = 0xFFu << 24;
     inst.sbtOffsetAndFlags          = 0x1u << 24; // VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT
-    inst.blasReference              = rt.GetAccelerationStructureDeviceAddress(blas);
+    inst.blasReference              = clustered ? 0 : rt.GetAccelerationStructureDeviceAddress(blas);
     std::memcpy(c.MapBuffer(ibuf, 0, sizeof(inst)), &inst, sizeof(inst));
     c.UnmapBuffer(ibuf);
 
@@ -301,10 +323,15 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
 
     REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
 
-    VriBuildAccelerationStructureDesc blasBuild {};
-    blasBuild.dst      = blas;
-    blasBuild.geometry = &blasDesc;
-    rt.CmdBuildAccelerationStructure(cmd, &blasBuild);
+    if (clustered)
+        scene.Build(c, dev, cmd, vbuf, {ibuf, offsetof(AsInstance, blasReference), 0, 8}, true);
+    else
+    {
+        VriBuildAccelerationStructureDesc blasBuild {};
+        blasBuild.dst      = blas;
+        blasBuild.geometry = &blasDesc;
+        rt.CmdBuildAccelerationStructure(cmd, &blasBuild);
+    }
     VriBuildAccelerationStructureDesc tlasBuild {};
     tlasBuild.dst      = tlas;
     tlasBuild.geometry = &tlasDesc;
@@ -391,6 +418,8 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     CHECK(px[center + 1] == 0);
     CHECK(px[center + 2] == 0);
     CHECK(px[center + 3] == 255);
+    if (clustered)
+        CHECK(px[(12 * kWidth + 8) * 4] == 255);
     const uint32_t corner = 0; // top-left misses -> black background
     CHECK(px[corner + 0] == 0);
     CHECK(px[corner + 1] == 0);
@@ -409,7 +438,10 @@ TEST_CASE("Vulkan RT: trace a triangle into a storage image")
     c.DestroyDescriptor(outView);
     c.DestroyTexture(outTex);
     rt.DestroyAccelerationStructure(tlas);
-    rt.DestroyAccelerationStructure(blas);
+    if (blas)
+        rt.DestroyAccelerationStructure(blas);
+    for (auto* b : scene.buffers)
+        c.DestroyBuffer(b);
     c.DestroyBuffer(ibuf);
     c.DestroyBuffer(vbuf);
 }

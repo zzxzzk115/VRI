@@ -215,7 +215,7 @@ namespace vri::vk
                 return VriResult_Failure;
             }
 
-            BufferVK* b            = new BufferVK {d, buffer, VK_NULL_HANDLE, desc->size};
+            BufferVK* b            = new BufferVK {d, buffer, VK_NULL_HANDLE, desc->size, vkUsage};
             b->dedicatedMemory     = memory;
             b->dedicatedMemorySize = req.size;
             *out                   = ToHandle(b);

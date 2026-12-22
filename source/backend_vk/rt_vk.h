@@ -5,7 +5,7 @@
 
 namespace vri::vk
 {
-    // Returns the ray-tracing function table. Registered by the device only when
-    // VriFeature_RayTracing was granted at creation.
-    const VriRayTracingInterface* GetRayTracingInterfaceVK();
+    // The AS operations are shared by ray query and ray tracing pipelines.
+    const VriRayTracingInterface*                   GetRayTracingInterfaceVK();
+    const VriClusterAccelerationStructureInterface* GetClusterAccelerationStructureInterfaceVK();
 } // namespace vri::vk

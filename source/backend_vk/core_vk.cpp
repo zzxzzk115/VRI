@@ -336,7 +336,7 @@ namespace vri::vk
                     return VriResult_OutOfMemory;
             }
 
-            BufferVK* b = new BufferVK {d, buffer, alloc, desc->size};
+            BufferVK* b = new BufferVK {d, buffer, alloc, desc->size, bci.usage};
             {
                 VriObjectInfo info = MakeObjectInfo(VriObjectType_Buffer);
                 info.memoryBytes   = AllocatedBytes(d, alloc);

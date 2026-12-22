@@ -192,6 +192,30 @@ namespace vri::vk
             return r;
 
         LoadExtensionFunctions();
+        if (m_enabledFeatures & VriFeature_ClusterAccelerationStructure)
+        {
+            if (!m_vkd.vkGetClusterAccelerationStructureBuildSizesNV ||
+                !m_vkd.vkCmdBuildClusterAccelerationStructureIndirectNV)
+            {
+                if (!desc.bestEffort)
+                    return VriResult_Unsupported;
+                m_enabledFeatures &= ~uint64_t(VriFeature_ClusterAccelerationStructure);
+            }
+            else
+            {
+                VkPhysicalDeviceClusterAccelerationStructurePropertiesNV p = {
+                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_PROPERTIES_NV};
+                VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                props.pNext                       = &p;
+                m_vki.vkGetPhysicalDeviceProperties2(m_physicalDevice, &props);
+                m_clusterProperties = {p.maxVerticesPerCluster,
+                                       p.maxTrianglesPerCluster,
+                                       p.maxClusterGeometryIndex,
+                                       p.clusterScratchByteAlignment,
+                                       p.clusterByteAlignment,
+                                       p.clusterBottomLevelByteAlignment};
+            }
+        }
         if (m_enabledFeatures & VriFeature_CooperativeVector)
         {
             r = InitializeCooperativeVectors();
@@ -455,6 +479,8 @@ namespace vri::vk
         }
 
         // ---- query supported optional features ----
+        VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clusterSup = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
         VkPhysicalDeviceAccelerationStructureFeaturesKHR asSup = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
         VkPhysicalDeviceRayTracingPipelineFeaturesKHR rtSup = {
@@ -486,6 +512,11 @@ namespace vri::vk
             {
                 *q = &asSup;
                 q  = &asSup.pNext;
+            }
+            if (hasExt(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME))
+            {
+                *q = &clusterSup;
+                q  = &clusterSup.pNext;
             }
             if (hasExt(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME))
             {
@@ -875,6 +906,23 @@ namespace vri::vk
                 return VriResult_Unsupported;
         }
 
+        VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clusterEn = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
+        if (requested & VriFeature_ClusterAccelerationStructure)
+        {
+            if ((granted & (VriFeature_RayQuery | VriFeature_RayTracing)) && clusterSup.clusterAccelerationStructure)
+            {
+                extensions.push_back(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+                clusterEn.clusterAccelerationStructure = VK_TRUE;
+                *chainTail                             = &clusterEn;
+                chainTail                              = &clusterEn.pNext;
+                granted |= VriFeature_ClusterAccelerationStructure;
+            }
+            else if (unsupported("cluster acceleration structures require ray query or ray tracing and "
+                                 "VK_NV_cluster_acceleration_structure"))
+                return VriResult_Unsupported;
+        }
+
         if (requested & VriFeature_MeshShader)
         {
             const bool ok = hasExt(VK_EXT_MESH_SHADER_EXTENSION_NAME) && meshSup.meshShader && meshSup.taskShader;
@@ -1164,20 +1212,22 @@ namespace vri::vk
             m_desc.bindlessTextureMaxNum = props12.maxPerStageDescriptorUpdateAfterBindSampledImages;
             m_desc.bindlessSamplerMaxNum = props12.maxPerStageDescriptorUpdateAfterBindSamplers;
         }
-        m_desc.hasVariableShadingRate  = (m_enabledFeatures & VriFeature_VariableShadingRate) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasOpacityMicromap      = (m_enabledFeatures & VriFeature_OpacityMicromap) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasRayQuery             = (m_enabledFeatures & VriFeature_RayQuery) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasExternalMemory       = (m_enabledFeatures & VriFeature_ExternalMemory) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasCooperativeVector    = (m_enabledFeatures & VriFeature_CooperativeVector) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasShaderAtomicInt64    = (m_enabledFeatures & VriFeature_ShaderAtomicInt64) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasPipelineStatistics   = m_hasPipelineStats ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasCalibratedTimestamps = m_hasCalibratedTimestamps ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasDrawIndirectCount    = m_hasDrawIndirectCount ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasClearStorageBuffer   = VRI_TRUE; // vkCmdFillBuffer is core Vulkan
-        m_desc.hasClearStorageTexture  = VRI_TRUE; // vkCmdClearColorImage is core Vulkan
-        m_desc.hasMultiview            = m_hasMultiview ? VRI_TRUE : VRI_FALSE;
-        m_desc.maxViewCount            = m_hasMultiview ? m_maxViewCount : 0u;
-        m_desc.hasConservativeRaster   = m_hasConservativeRaster ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasVariableShadingRate = (m_enabledFeatures & VriFeature_VariableShadingRate) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasOpacityMicromap     = (m_enabledFeatures & VriFeature_OpacityMicromap) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasRayQuery            = (m_enabledFeatures & VriFeature_RayQuery) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasExternalMemory      = (m_enabledFeatures & VriFeature_ExternalMemory) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasCooperativeVector   = (m_enabledFeatures & VriFeature_CooperativeVector) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasClusterAccelerationStructure =
+            (m_enabledFeatures & VriFeature_ClusterAccelerationStructure) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasShaderAtomicInt64         = (m_enabledFeatures & VriFeature_ShaderAtomicInt64) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasPipelineStatistics        = m_hasPipelineStats ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasCalibratedTimestamps      = m_hasCalibratedTimestamps ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasDrawIndirectCount         = m_hasDrawIndirectCount ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasClearStorageBuffer        = VRI_TRUE; // vkCmdFillBuffer is core Vulkan
+        m_desc.hasClearStorageTexture       = VRI_TRUE; // vkCmdClearColorImage is core Vulkan
+        m_desc.hasMultiview                 = m_hasMultiview ? VRI_TRUE : VRI_FALSE;
+        m_desc.maxViewCount                 = m_hasMultiview ? m_maxViewCount : 0u;
+        m_desc.hasConservativeRaster        = m_hasConservativeRaster ? VRI_TRUE : VRI_FALSE;
         m_desc.hasFragmentShaderBarycentric = m_hasBarycentric ? VRI_TRUE : VRI_FALSE;
         m_desc.hasCustomBorderColor         = m_hasCustomBorderColor ? VRI_TRUE : VRI_FALSE;
         m_desc.subgroupSize                 = props11.subgroupSize;
@@ -1353,6 +1403,10 @@ namespace vri::vk
         // ray query needs (inline tracing has no RT pipeline of its own).
         if (m_enabledFeatures & (VriFeature_RayTracing | VriFeature_RayQuery))
             m_registry.Register(VRI_INTERFACE_RAYTRACING, GetRayTracingInterfaceVK(), sizeof(VriRayTracingInterface));
+        if (m_enabledFeatures & VriFeature_ClusterAccelerationStructure)
+            m_registry.Register(VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE,
+                                GetClusterAccelerationStructureInterfaceVK(),
+                                sizeof(VriClusterAccelerationStructureInterface));
         if (m_enabledFeatures & VriFeature_OpacityMicromap)
             m_registry.Register(
                 VRI_INTERFACE_OMM, GetOpacityMicromapInterfaceVK(), sizeof(VriOpacityMicromapInterface));

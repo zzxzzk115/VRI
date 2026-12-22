@@ -178,6 +178,7 @@ typedef struct VriDeviceDesc
        way, through timeline fences. D3D12 and Metal: VRI_TRUE. Vulkan: VRI_TRUE when the graphics queue
        family has two or more queues. GL and WebGPU: VRI_FALSE. queueCount is unrelated. */
     VriBool hasAsyncComputeQueue;
+    VriBool hasClusterAccelerationStructure; /* Triangle clusters and cluster-built BLAS. */
 } VriDeviceDesc;
 
 VRI_EXTERN_C_END

@@ -72,22 +72,23 @@ namespace vri::core
 
         struct DeviceVal
         {
-            VriDevice*                  real; // the backend device handle
-            VriCoreInterface            core; // the backend's real core table
-            VriDeviceDesc               desc; // cached capabilities
-            VriCallbackInterface        cb;   // app message sink (may be empty)
-            bool                        hasCb;
-            VriCoreInterface            table; // the validating table handed to the app
-            VriSwapChainInterface       swap;  // the backend's real swapchain table (if supported)
-            bool                        hasSwap = false;
-            VriShadingRateInterface     vrs;           // the backend's real VRS table (if supported)
-            VriMeshShaderInterface      mesh;          // the backend's real mesh-shader table (if supported)
-            VriRayTracingInterface      rt;            // the backend's real ray-tracing table (if supported)
-            VriOpacityMicromapInterface omm;           // the backend's real OMM table (if supported)
-            VriExternalInterface        external;      // the backend's real external-memory table (if supported)
-            VriQueryInterface           query;         // the backend's real query-pool table (if supported)
-            VriPipelineCacheInterface   pipelineCache; // the backend's real pipeline-cache table (if supported)
-            VriInteropInterface         interop;       // the backend's real native-handle interop table (if supported)
+            VriDevice*                               real; // the backend device handle
+            VriCoreInterface                         core; // the backend's real core table
+            VriDeviceDesc                            desc; // cached capabilities
+            VriCallbackInterface                     cb;   // app message sink (may be empty)
+            bool                                     hasCb;
+            VriCoreInterface                         table; // the validating table handed to the app
+            VriSwapChainInterface                    swap;  // the backend's real swapchain table (if supported)
+            bool                                     hasSwap = false;
+            VriShadingRateInterface                  vrs;  // the backend's real VRS table (if supported)
+            VriMeshShaderInterface                   mesh; // the backend's real mesh-shader table (if supported)
+            VriClusterAccelerationStructureInterface clusters;
+            VriRayTracingInterface                   rt;  // the backend's real ray-tracing table (if supported)
+            VriOpacityMicromapInterface              omm; // the backend's real OMM table (if supported)
+            VriExternalInterface      external;           // the backend's real external-memory table (if supported)
+            VriQueryInterface         query;              // the backend's real query-pool table (if supported)
+            VriPipelineCacheInterface pipelineCache;      // the backend's real pipeline-cache table (if supported)
+            VriInteropInterface       interop; // the backend's real native-handle interop table (if supported)
 
             VriCooperativeVectorInterface cooperativeVector {};
             // wrappers without an explicit destroy entry point, freed at device teardown
@@ -807,6 +808,32 @@ namespace vri::core
                 return;
             c->dev->rt.CmdBuildAccelerationStructure(c->real, desc);
         }
+        const VriClusterProperties* VRI_CALL ClusterGetProperties(const VriDevice* device)
+        {
+            if (!device)
+                return nullptr;
+            DeviceVal* d = DV(device);
+            return d->clusters.GetClusterProperties(d->real);
+        }
+        VriResult VRI_CALL ClusterGetSizes(const VriDevice*            device,
+                                           const VriClusterBuildInput* input,
+                                           VriClusterBuildSizes*       sizes)
+        {
+            if (!device)
+                return VriResult_InvalidArgument;
+            DeviceVal* d = DV(device);
+            return d->clusters.GetClusterBuildSizes(d->real, input, sizes);
+        }
+        VriResult VRI_CALL ClusterCmdBuild(VriCommandBuffer* cmd, const VriClusterBuildDesc* desc)
+        {
+            if (!cmd)
+                return VriResult_InvalidArgument;
+            CmdBufVal* c = CV(cmd);
+            if (!RecordingOk(c, "CmdBuildClusterAccelerationStructures"))
+                return VriResult_InvalidArgument;
+            return c->dev->clusters.CmdBuildClusterAccelerationStructures(c->real, desc);
+        }
+
         void VRI_CALL RtCmdTraceRays(VriCommandBuffer* cmd, const VriDispatchRaysDesc* desc)
         {
             CmdBufVal* c = CV(cmd);
@@ -1276,6 +1303,18 @@ namespace vri::core
             w.CmdCopyQueries                      = QueryCmdCopyQueries;
             w.GetCalibratedTimestamps             = QueryGetCalibratedTimestamps;
             *static_cast<VriQueryInterface*>(out) = w;
+            return VriResult_Success;
+        }
+        if (nameIs(VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE))
+        {
+            if (size != sizeof(VriClusterAccelerationStructureInterface))
+                return VriResult_InvalidArgument;
+            const VriResult r = reinterpret_cast<DeviceBase*>(d->real)->GetInterface(
+                VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE, sizeof(d->clusters), &d->clusters);
+            if (r != VriResult_Success)
+                return r;
+            *static_cast<VriClusterAccelerationStructureInterface*>(out) = {
+                ClusterGetProperties, ClusterGetSizes, ClusterCmdBuild};
             return VriResult_Success;
         }
         if (nameIs(VRI_INTERFACE_COOPERATIVE_VECTOR))

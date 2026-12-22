@@ -342,11 +342,18 @@ namespace vri::vk
             }
 
             VkRayTracingPipelineCreateInfoKHR ci = {VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR};
-            ci.stageCount                        = static_cast<uint32_t>(stages.size());
-            ci.pStages                           = stages.data();
-            ci.groupCount                        = static_cast<uint32_t>(groups.size());
-            ci.pGroups                           = groups.data();
-            ci.maxPipelineRayRecursionDepth      = desc->maxRecursionDepth ? desc->maxRecursionDepth : 1;
+            VkRayTracingPipelineClusterAccelerationStructureCreateInfoNV cluster = {
+                VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CLUSTER_ACCELERATION_STRUCTURE_CREATE_INFO_NV};
+            if (d->EnabledFeatures() & VriFeature_ClusterAccelerationStructure)
+            {
+                cluster.allowClusterAccelerationStructure = VK_TRUE;
+                ci.pNext                                  = &cluster;
+            }
+            ci.stageCount                   = static_cast<uint32_t>(stages.size());
+            ci.pStages                      = stages.data();
+            ci.groupCount                   = static_cast<uint32_t>(groups.size());
+            ci.pGroups                      = groups.data();
+            ci.maxPipelineRayRecursionDepth = desc->maxRecursionDepth ? desc->maxRecursionDepth : 1;
             ci.layout = desc->pipelineLayout ? reinterpret_cast<PipelineLayoutVK*>(desc->pipelineLayout)->layout :
                                                VK_NULL_HANDLE;
             // Required for tracing against acceleration structures that carry opacity micromaps.
