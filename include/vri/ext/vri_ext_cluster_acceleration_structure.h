@@ -95,8 +95,8 @@ typedef struct VriClusterBottomLevelRecord
 typedef struct VriClusterBuildDesc
 {
     VriClusterBuildInput input;
-    VriStridedBufferRegion records;   /* IndirectBuffer, GPU records selected by input.type */
-    VriStridedBufferRegion count;     /* optional IndirectBuffer, uint32_t, capped by maxObjectCount */
+    VriStridedBufferRegion records;   /* AccelerationBuildInput, GPU records selected by input.type */
+    VriStridedBufferRegion count;     /* optional AccelerationBuildInput, uint32_t <= maxObjectCount */
     VriStridedBufferRegion storage;   /* AccelerationStorage, flat, sized by GetClusterBuildSizes */
     VriStridedBufferRegion scratch;   /* StorageBuffer, flat, sized by GetClusterBuildSizes */
     VriStridedBufferRegion addresses; /* StorageBuffer output, uint64_t per object */

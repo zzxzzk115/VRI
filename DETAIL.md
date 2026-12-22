@@ -458,7 +458,9 @@ with `VriResult_Unsupported` when either the extension or the traversal prerequi
    ID and local triangle index to the original mesh when the shader needs global primitive identity.
 3. Record `CmdBuildClusterAccelerationStructures` for triangles. Point each `VriClusterBottomLevelRecord`
    at a list of unique addresses from this output, then record the bottom-level batch. Both calls accept
-   an optional GPU count and return addresses in record order. The caller guarantees the contents of
+   an optional GPU count and return addresses in record order. Create both record arrays and any count
+   buffer with `VriBufferUsage_AccelerationBuildInput`. Synchronize GPU producers with
+   `VriAccess_IndirectBufferRead` at `VriPipelineStage_AccelerationStructureBuild`. The caller guarantees the contents of
    GPU records, bounds on aggregate counts and non-overlapping live allocations.
 4. Write bottom-level addresses directly into the instance buffer by setting the output region to
    the first instance's reference field and the stride to the instance size. The instance buffer needs

@@ -4,6 +4,7 @@
 #include <vri/vri.h>
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -85,15 +86,22 @@ namespace
             records[1].vertexBuffer =
                 address(allocate(sizeof(second), VriBufferUsage_AccelerationBuildInput, 4, second));
             const uint32_t count = 2;
-            tri.count            = allocate(sizeof(count), VriBufferUsage_IndirectBuffer, 4, &count);
-            tri.records          = allocate(sizeof(records), VriBufferUsage_IndirectBuffer, 8, records);
+            tri.count            = allocate(sizeof(count), VriBufferUsage_AccelerationBuildInput, 4, &count);
+            tri.records          = allocate(sizeof(records), VriBufferUsage_AccelerationBuildInput, 8, records);
             tri.addresses = allocate(16, VriBufferUsage_StorageBuffer | VriBufferUsage_AccelerationBuildInput, 8);
             tri.sizes     = allocate(8, VriBufferUsage_StorageBuffer, 4);
             const VriClusterBottomLevelRecord blas = {2, 8, address(tri.addresses)};
-            bottom.records                         = allocate(sizeof(blas), VriBufferUsage_IndirectBuffer, 8, &blas);
-            bottom.addresses                       = instanceAddress;
+            bottom.records   = allocate(sizeof(blas), VriBufferUsage_AccelerationBuildInput, 8, &blas);
+            bottom.addresses = instanceAddress;
 
-            auto bad           = tri;
+            // Valid addresses, sizes and alignment cannot substitute for AS build input usage.
+            auto bad    = tri;
+            bad.records = allocate(sizeof(records), VriBufferUsage_IndirectBuffer, 8, records);
+            CHECK(api.CmdBuildClusterAccelerationStructures(cmd, &bad) == VriResult_InvalidArgument);
+            bad       = tri;
+            bad.count = allocate(sizeof(count), VriBufferUsage_IndirectBuffer, 4, &count);
+            CHECK(api.CmdBuildClusterAccelerationStructures(cmd, &bad) == VriResult_InvalidArgument);
+            bad                = tri;
             bad.records.stride = UINT64_MAX - 7;
             CHECK(api.CmdBuildClusterAccelerationStructures(cmd, &bad) == VriResult_InvalidArgument);
             bad = tri;

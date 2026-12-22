@@ -160,20 +160,22 @@ namespace vri::vk
 
             VkClusterAccelerationStructureCommandsInfoNV op = {
                 VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
-            op.input                = build.info;
-            const bool     bottom   = in.type == VriClusterBuildType_BottomLevel;
-            const auto     n        = in.maxObjectCount;
-            const auto     sizes    = build.Sizes(d);
-            constexpr auto indirect = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-            constexpr auto storage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            op.input          = build.info;
+            const bool bottom = in.type == VriClusterBuildType_BottomLevel;
+            const auto n      = in.maxObjectCount;
+            const auto sizes  = build.Sizes(d);
+            // srcInfosArray and srcInfosCount use AS build input buffers (VUIDs 12305/12306).
+            // Their synchronization access remains INDIRECT_COMMAND_READ.
+            constexpr auto buildInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+            constexpr auto storage    = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
             if (!Region(d,
                         desc->records,
-                        indirect,
+                        buildInput,
                         8,
                         bottom ? sizeof(BottomLevel) : sizeof(Triangles),
                         n,
                         op.srcInfosArray) ||
-                (desc->count.buffer && !Flat(d, desc->count, indirect, 4, 4, op.srcInfosCount)) ||
+                (desc->count.buffer && !Flat(d, desc->count, buildInput, 4, 4, op.srcInfosCount)) ||
                 !Flat(d,
                       desc->storage,
                       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
