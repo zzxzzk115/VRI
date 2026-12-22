@@ -90,11 +90,12 @@ TEST_CASE("D3D12 external memory: exportable buffer yields a valid shared handle
 
     constexpr uint64_t kSize = 64 * 1024;
     VriBufferDesc      bd {};
-    bd.size           = kSize;
-    bd.usage          = VriBufferUsage_StorageBuffer | VriBufferUsage_TransferDst;
+    bd.size  = kSize;
+    bd.usage = VriBufferUsage_StorageBuffer | VriBufferUsage_TransferDst | VriBufferUsage_AccelerationBuildInput;
     bd.memoryLocation = VriMemoryLocation_Device;
     VriBuffer* buffer = nullptr;
     REQUIRE(ext.CreateExportableBuffer(dev, &bd, VriExternalHandleType_D3D12Resource, &buffer) == VriResult_Success);
+    CHECK(c.GetBufferDeviceAddress(buffer) != 0);
 
     VriExternalMemoryInfo info {};
     REQUIRE(ext.GetBufferMemoryHandle(dev, buffer, VriExternalHandleType_D3D12Resource, &info) == VriResult_Success);

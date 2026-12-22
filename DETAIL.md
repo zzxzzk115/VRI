@@ -489,7 +489,9 @@ using the triangle limits, including aggregate vertex and triangle counts.
    every pose. Write the resulting addresses directly into the `templateAddress` fields of a strided
    `VriTriangleClusterInstanceRecord` array with both storage and build input usage.
 2. For each pose, use `InstantiateTriangle` with the new float3 positions and a byte stride of 12 for
-   packed data. Use `clusterAlignment` for the resulting CLAS. The template must remain live until
+   packed data. D3D12 always requires positions at instantiation. NVAPI only uses reference positions
+   to optimize template creation. Vulkan permits a zero address when the template contains positions.
+   Use `clusterAlignment` for the resulting CLAS. The template must remain live until
    instantiation finishes. Assemble the bottom level from the instantiated addresses as in step 3.
    Wait for any earlier traversal before overwriting live CLAS or bottom-level storage.
 

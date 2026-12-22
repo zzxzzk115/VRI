@@ -93,7 +93,7 @@ typedef struct VriTriangleClusterInstanceRecord
     uint32_t clusterIdOffset;
     uint32_t geometryIndexOffset;
     uint64_t templateAddress;
-    uint64_t vertexBuffer; /* required if the template omitted positions */
+    uint64_t vertexBuffer; /* always required on D3D12; Vulkan can reuse template positions */
     uint64_t vertexBufferStride; /* bytes */
 } VriTriangleClusterInstanceRecord;
 

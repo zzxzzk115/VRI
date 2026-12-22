@@ -131,8 +131,8 @@ namespace
                 }
                 else
                     tri.records = allocate(sizeof(poses), poseUsage, 8, poses);
-                templates.addresses  = tri.records;
-                constexpr auto field = offsetof(VriTriangleClusterInstanceRecord, templateAddress);
+                templates.addresses = tri.records;
+                const auto field    = offsetof(VriTriangleClusterInstanceRecord, templateAddress);
                 templates.addresses.offset += field;
                 templates.addresses.size -= field;
                 templates.addresses.stride = sizeof(poses[0]);
