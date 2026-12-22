@@ -43,6 +43,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # setup-vulkan-sdk calls unzip from Bash even on Windows. Some runner
+      # images no longer include it in Git for Windows.
+      - name: Ensure unzip is available for the Vulkan SDK
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v unzip || choco install unzip --version=6.0.0.20250209 --yes --no-progress
+
       - name: Install Vulkan SDK
         uses: humbletim/setup-vulkan-sdk@v1.2.1
         with:

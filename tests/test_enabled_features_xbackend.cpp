@@ -11,7 +11,7 @@
 namespace
 {
     // Every VriFeatureBits bit.
-    constexpr uint64_t kAllFeatures = (1ull << 10) - 1;
+    constexpr uint64_t kAllFeatures = (1ull << 11) - 1;
 
     struct FlagForFeature
     {
@@ -28,6 +28,7 @@ namespace
         {VriFeature_ExternalMemory, &VriDeviceDesc::hasExternalMemory},
         {VriFeature_CooperativeVector, &VriDeviceDesc::hasCooperativeVector},
         {VriFeature_ShaderAtomicInt64, &VriDeviceDesc::hasShaderAtomicInt64},
+        {VriFeature_ClusterAccelerationStructure, &VriDeviceDesc::hasClusterAccelerationStructure},
     };
 
     VriResult Create(VriGraphicsAPI api, uint64_t features, bool bestEffort, VriDevice** dev)
@@ -74,6 +75,34 @@ namespace
         }
     }
 } // namespace
+
+TEST_CASE("cluster acceleration structures: missing prerequisites and fallback")
+{
+    VriGraphicsAPI api     = VriGraphicsAPI_Vulkan;
+    uint64_t       request = VriFeature_ClusterAccelerationStructure;
+    SUBCASE("Vulkan without either traversal feature") {}
+    SUBCASE("D3D12 with the optional cluster request")
+    {
+        api = VriGraphicsAPI_D3D12;
+        request |= VriFeature_RayQuery;
+    }
+    VriDevice* dev = nullptr;
+    if (Create(api, request, true, &dev) != VriResult_Success)
+    {
+        MESSAGE("backend unavailable - skipping");
+        return;
+    }
+    VriCoreInterface c {};
+    REQUIRE(vriGetInterface(dev, VRI_INTERFACE_CORE, sizeof(c), &c) == VriResult_Success);
+    CHECK(c.GetDeviceDesc(dev)->hasClusterAccelerationStructure == VRI_FALSE);
+    CHECK((c.GetDeviceDesc(dev)->enabledFeatures & VriFeature_ClusterAccelerationStructure) == 0);
+    VriClusterAccelerationStructureInterface table {};
+    CHECK(vriGetInterface(dev, VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE, sizeof(table), &table) ==
+          VriResult_Unsupported);
+    vriDestroyDevice(dev);
+    CHECK(Create(api, request, false, &dev) == VriResult_Unsupported);
+    CHECK(dev == nullptr);
+}
 
 TEST_CASE("enabledFeatures: the grant, matching the has* flags; bestEffort=false fails on a missing feature")
 {

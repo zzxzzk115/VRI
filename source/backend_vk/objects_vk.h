@@ -72,10 +72,11 @@ namespace vri::vk
     {
         ~BufferVK() { DebugObjectsVK::Untrack(this); }
 
-        DeviceVK*     device;
-        VkBuffer      buffer;
-        VmaAllocation allocation; // null if not VMA-owned
-        uint64_t      size;
+        DeviceVK*          device;
+        VkBuffer           buffer;
+        VmaAllocation      allocation; // null if not VMA-owned
+        uint64_t           size;
+        VkBufferUsageFlags usage;
         // Set when the buffer owns a dedicated, non-VMA VkDeviceMemory (the exportable
         // external-memory path; see external_vk.cpp). allocation is null in that case.
         VkDeviceMemory dedicatedMemory     = VK_NULL_HANDLE;

@@ -8,9 +8,11 @@
 
 #include <vri/vri.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
+#include "cluster_scene.h"
 #include "shaders/tests/rayquery_attributes_spv.h"
 #include "shaders/tests/rayquery_dxil.h" // g_rayqueryDxilCS  (D3D12)
 #include "shaders/tests/rayquery_spv.h"  // g_rayquerySpv     (Vulkan)
@@ -27,15 +29,16 @@ namespace
         uint64_t blasReference;
     };
 
-    void RunRayQuery(VriGraphicsAPI api, const void* cs, size_t csSize, bool attributes = false)
+    void RunRayQuery(VriGraphicsAPI api, const void* cs, size_t csSize, bool attributes = false, bool clustered = false)
     {
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
         dc.graphicsAPI            = api;
         dc.enableValidation       = VRI_TRUE;
         dc.bestEffort             = VRI_TRUE;
-        dc.enabledFeatures        = VriFeature_RayTracing | VriFeature_RayQuery; // RT -> AS creation interface
-        VriDevice* dev            = nullptr;
+        dc.enabledFeatures =
+            VriFeature_RayQuery | (clustered ? VriFeature_ClusterAccelerationStructure : VriFeature_RayTracing);
+        VriDevice* dev = nullptr;
         if (vriCreateDevice(&dc, &dev) != VriResult_Success)
         {
             MESSAGE("device unavailable - skipping");
@@ -60,6 +63,24 @@ namespace
             return;
         }
 
+        ClusterScene scene;
+        const auto   result =
+            vriGetInterface(dev, VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE, sizeof(scene.api), &scene.api);
+        if (clustered && dd->hasClusterAccelerationStructure)
+        {
+            REQUIRE(result == VriResult_Success);
+            REQUIRE(dd->hasRayTracing == VRI_FALSE);
+        }
+        else
+        {
+            REQUIRE(result == VriResult_Unsupported);
+            if (clustered)
+            {
+                MESSAGE("cluster acceleration structures unavailable - skipping");
+                return;
+            }
+        }
+
         VriQueue* queue = nullptr;
         REQUIRE(c.GetQueue(dev, VriQueueType_Graphics, 0, &queue) == VriResult_Success);
 
@@ -78,9 +99,12 @@ namespace
             return b;
         };
 
-        const float verts[9] = {0.0f, -0.5f, 0.0f, 0.5f, 0.5f, 0.0f, -0.5f, 0.5f, 0.0f};
-        VriBuffer*  vbuf     = hostBuf(sizeof(verts), VriBufferUsage_AccelerationBuildInput, verts);
-        VriBuffer*  ibuf     = hostBuf(sizeof(AsInstance), VriBufferUsage_AccelerationBuildInput, nullptr);
+        const float         verts[9]      = {0.0f, -0.5f, 0.0f, 0.5f, 0.5f, 0.0f, -0.5f, 0.5f, 0.0f};
+        VriBuffer*          vbuf          = hostBuf(sizeof(verts), VriBufferUsage_AccelerationBuildInput, verts);
+        VriBufferUsageFlags instanceUsage = VriBufferUsage_AccelerationBuildInput;
+        if (clustered)
+            instanceUsage |= VriBufferUsage_StorageBuffer;
+        VriBuffer* ibuf = hostBuf(sizeof(AsInstance), instanceUsage, nullptr);
 
         VriAsGeometryDesc blasGeom {};
         blasGeom.type                   = VriAsGeometryType_Triangles;
@@ -95,7 +119,8 @@ namespace
         blasDesc.geometryCount         = 1;
         blasDesc.geometries            = &blasGeom;
         VriAccelerationStructure* blas = nullptr;
-        REQUIRE(rt.CreateAccelerationStructure(dev, &blasDesc, &blas) == VriResult_Success);
+        if (!clustered)
+            REQUIRE(rt.CreateAccelerationStructure(dev, &blasDesc, &blas) == VriResult_Success);
 
         AsInstance inst {};
         inst.transform[0]      = 1.0f;
@@ -103,7 +128,7 @@ namespace
         inst.transform[10]     = 1.0f;
         inst.instanceIdAndMask = (attributes ? 173u : 0u) | (0xFFu << 24);
         inst.sbtOffsetAndFlags = 0x1u << 24; // cull-disable
-        inst.blasReference     = rt.GetAccelerationStructureDeviceAddress(blas);
+        inst.blasReference     = clustered ? 0 : rt.GetAccelerationStructureDeviceAddress(blas);
         if (attributes)
         {
             inst.transform[3]  = 0.125f;
@@ -213,10 +238,15 @@ namespace
         REQUIRE(c.CreateFence(dev, 0, &fence) == VriResult_Success);
 
         REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
-        VriBuildAccelerationStructureDesc blasBuild {};
-        blasBuild.dst      = blas;
-        blasBuild.geometry = &blasDesc;
-        rt.CmdBuildAccelerationStructure(cmd, &blasBuild);
+        if (clustered)
+            scene.Build(c, dev, cmd, vbuf, {ibuf, offsetof(AsInstance, blasReference), 0, 8}, !attributes);
+        else
+        {
+            VriBuildAccelerationStructureDesc blasBuild {};
+            blasBuild.dst      = blas;
+            blasBuild.geometry = &blasDesc;
+            rt.CmdBuildAccelerationStructure(cmd, &blasBuild);
+        }
         VriBuildAccelerationStructureDesc tlasBuild {};
         tlasBuild.dst      = tlas;
         tlasBuild.geometry = &tlasDesc;
@@ -294,6 +324,11 @@ namespace
             CHECK(px[center + 1] == 0);
             CHECK(px[center + 2] == 0);
         }
+        if (clustered)
+        {
+            const uint32_t second = attributes ? (8 * kW + 12) * 4 : (12 * kW + 8) * 4;
+            CHECK(px[second] == (attributes ? 173 : 255));
+        }
         const uint32_t corner = 0;
         CHECK(px[corner + 0] == 0); // corner misses -> black
         CHECK(px[corner + 1] == 0);
@@ -311,7 +346,10 @@ namespace
         c.DestroyDescriptor(outView);
         c.DestroyTexture(outTex);
         rt.DestroyAccelerationStructure(tlas);
-        rt.DestroyAccelerationStructure(blas);
+        if (blas)
+            rt.DestroyAccelerationStructure(blas);
+        for (auto* b : scene.buffers)
+            c.DestroyBuffer(b);
         c.DestroyBuffer(ibuf);
         c.DestroyBuffer(vbuf);
     }
@@ -322,6 +360,14 @@ namespace
 TEST_CASE("Vulkan ray query: inline trace in a compute shader")
 {
     RunRayQuery(VriGraphicsAPI_Vulkan, g_rayquerySpv, sizeof(g_rayquerySpv));
+}
+TEST_CASE("Vulkan ray query: opaque cluster BLAS hit and miss without an RT pipeline")
+{
+    RunRayQuery(VriGraphicsAPI_Vulkan, g_rayquerySpv, sizeof(g_rayquerySpv), false, true);
+}
+TEST_CASE("Vulkan ray query: cluster BLAS hit, transformed barycentrics and miss without an RT pipeline")
+{
+    RunRayQuery(VriGraphicsAPI_Vulkan, g_rayqueryAttributesSpv, sizeof(g_rayqueryAttributesSpv), true, true);
 }
 TEST_CASE("D3D12 ray query: inline trace in a compute shader")
 {

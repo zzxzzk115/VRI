@@ -34,10 +34,11 @@ namespace vri::vk
         // is valid only for the instance or device it was loaded from, and devices may run on
         // instances with different layers (validation is per device), so every call goes through
         // the tables of the device it acts on.
-        const VolkInstanceTable& Vki() const { return m_vki; }
-        const VolkDeviceTable&   Vkd() const { return m_vkd; }
-        VmaAllocator             Allocator() const { return m_allocator; }
-        const VriDeviceDesc&     Desc() const { return m_desc; }
+        const VolkInstanceTable&    Vki() const { return m_vki; }
+        const VolkDeviceTable&      Vkd() const { return m_vkd; }
+        VmaAllocator                Allocator() const { return m_allocator; }
+        const VriDeviceDesc&        Desc() const { return m_desc; }
+        const VriClusterProperties& ClusterProperties() const { return m_clusterProperties; }
 
         QueueVK*                     GetQueue(VriQueueType type) { return &m_queues[type]; }
         const VkAllocationCallbacks* VkAllocCallbacks() const { return nullptr; }
@@ -144,8 +145,9 @@ namespace vri::vk
         bool     m_validation                        = false;
         // Software (CPU) rendering was requested (graphicsAPI == VriGraphicsAPI_Software): pick a
         // VK_PHYSICAL_DEVICE_TYPE_CPU device (SwiftShader / lavapipe) and never a GPU.
-        bool     m_software        = false;
-        uint64_t m_enabledFeatures = 0; // granted VriFeatureBits
+        bool                 m_software          = false;
+        VriClusterProperties m_clusterProperties = {};
+        uint64_t             m_enabledFeatures   = 0; // granted VriFeatureBits
         // OpenXR XR_KHR_vulkan_enable2: when set, instance/device creation is routed through these
         // hooks (which forward to xrCreateVulkan*KHR). Borrowed from the caller's nativeCreateInfo.
         const VriVulkanCreateHooks* m_vkHooks = nullptr;

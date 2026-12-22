@@ -438,6 +438,39 @@ cooperative-vector interface without changing the existing coordinate contract.
 The Vulkan-style vocabulary rewrite and alternative dual-interface proposal are cancelled. These changes are
 an open review stack, not a release announcement.
 
+## Cluster acceleration structures
+
+Vulkan devices with [VK_NV_cluster_acceleration_structure](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_cluster_acceleration_structure.html)
+can build a batch of triangle clusters (CLAS) on the GPU and group them into one or more bottom-level
+acceleration structures. The resulting addresses fit the usual TLAS instance records. A CLAS address
+itself cannot be used as the instance reference.
+
+Request `VriFeature_ClusterAccelerationStructure` with `VriFeature_RayQuery`, `VriFeature_RayTracing`
+or both. With `bestEffort`, check the traversal flag as well as `hasClusterAccelerationStructure`.
+If only traversal was granted, use the usual triangle BLAS path. A required cluster request fails
+with `VriResult_Unsupported` when either the extension or the traversal prerequisite is missing.
+
+1. Query `VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE` and read `GetClusterProperties` for device limits
+   and byte alignments. Use `GetClusterBuildSizes` twice, once for triangles and once for bottom levels.
+   Allocate storage for each and size shared scratch to the larger requirement.
+2. Supply one `VriTriangleClusterRecord` per cluster. Each record points to float3 positions and
+   local indices. Set the packed word with `vriClusterCountsAndFormats`. Keep a mapping from cluster
+   ID and local triangle index to the original mesh when the shader needs global primitive identity.
+3. Record `CmdBuildClusterAccelerationStructures` for triangles. Point each `VriClusterBottomLevelRecord`
+   at a list of unique addresses from this output, then record the bottom-level batch. Both calls accept
+   an optional GPU count and return addresses in record order. Create both record arrays and any count
+   buffer with `VriBufferUsage_AccelerationBuildInput`. Synchronize GPU producers with
+   `VriAccess_IndirectBufferRead` at `VriPipelineStage_AccelerationStructureBuild`. The caller guarantees the contents of
+   GPU records, bounds on aggregate counts and non-overlapping live allocations.
+4. Write bottom-level addresses directly into the instance buffer by setting the output region to
+   the first instance's reference field and the stride to the instance size. The instance buffer needs
+   both `StorageBuffer` and `AccelerationBuildInput`. Build the TLAS normally. Keep the CLAS and
+   bottom-level storage alive while the TLAS is in use. No CPU address readback is needed.
+
+The initial interface covers implicit destinations and one geometry index per cluster. It leaves mesh
+partitioning, template instantiation and relocation to future work. See [the two-cluster fixture](tests/cluster_scene.h)
+for the shared scratch and instance setup used by the inline and pipeline tests.
+
 ## Cooperative-vector shader inference
 
 `VriFeature_CooperativeVector` enables the optional `VRI_INTERFACE_COOPERATIVE_VECTOR` table and

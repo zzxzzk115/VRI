@@ -28,7 +28,8 @@ namespace vri::core
                                              "RayQuery",
                                              "ExternalMemory",
                                              "CooperativeVector",
-                                             "ShaderAtomicInt64"};
+                                             "ShaderAtomicInt64",
+                                             "ClusterAccelerationStructure"};
         std::string              names;
         for (uint64_t bit = 0; bit < 64; ++bit)
         {

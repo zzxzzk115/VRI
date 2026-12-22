@@ -35,6 +35,7 @@
 #include "ext/vri_ext_pipeline_cache.h"
 #include "ext/vri_ext_query.h"
 #include "ext/vri_ext_raytracing.h"
+#include "ext/vri_ext_cluster_acceleration_structure.h"
 #include "ext/vri_ext_swapchain.h"
 #include "ext/vri_ext_vrs.h"
 
