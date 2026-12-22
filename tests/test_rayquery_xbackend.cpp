@@ -29,7 +29,12 @@ namespace
         uint64_t blasReference;
     };
 
-    void RunRayQuery(VriGraphicsAPI api, const void* cs, size_t csSize, bool attributes = false, bool clustered = false)
+    void RunRayQuery(VriGraphicsAPI api,
+                     const void*    cs,
+                     size_t         csSize,
+                     bool           attributes   = false,
+                     bool           clustered    = false,
+                     bool           useTemplates = false)
     {
         VriDeviceCreationDesc dc  = vriDefaultDeviceCreationDesc();
         dc.coordinates.clipSpaceY = VriClipSpaceY_Up;
@@ -239,7 +244,8 @@ namespace
 
         REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
         if (clustered)
-            scene.Build(c, dev, cmd, vbuf, {ibuf, offsetof(AsInstance, blasReference), 0, 8}, !attributes);
+            scene.Build(
+                c, dev, cmd, vbuf, {ibuf, offsetof(AsInstance, blasReference), 0, 8}, !attributes, useTemplates);
         else
         {
             VriBuildAccelerationStructureDesc blasBuild {};
@@ -368,6 +374,10 @@ TEST_CASE("Vulkan ray query: opaque cluster BLAS hit and miss without an RT pipe
 TEST_CASE("Vulkan ray query: cluster BLAS hit, transformed barycentrics and miss without an RT pipeline")
 {
     RunRayQuery(VriGraphicsAPI_Vulkan, g_rayqueryAttributesSpv, sizeof(g_rayqueryAttributesSpv), true, true);
+}
+TEST_CASE("Vulkan ray query: cluster templates with new positions, transformed barycentrics and miss")
+{
+    RunRayQuery(VriGraphicsAPI_Vulkan, g_rayqueryAttributesSpv, sizeof(g_rayqueryAttributesSpv), true, true, true);
 }
 TEST_CASE("D3D12 ray query: inline trace in a compute shader")
 {

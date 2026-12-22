@@ -22,12 +22,16 @@ typedef struct VriClusterProperties
     uint32_t scratchAlignment;
     uint32_t clusterAlignment;
     uint32_t bottomLevelAlignment;
+    uint32_t templateAlignment;
+    uint32_t templateBoundsAlignment;
 } VriClusterProperties;
 
 typedef enum VriClusterBuildType
 {
     VriClusterBuildType_Triangles = 0,
     VriClusterBuildType_BottomLevel,
+    VriClusterBuildType_TriangleTemplate,
+    VriClusterBuildType_InstantiateTriangle,
     VriClusterBuildType_MaxEnum = 0x7fffffff
 } VriClusterBuildType;
 
@@ -38,7 +42,7 @@ typedef struct VriClusterBuildInput
     VriClusterBuildType type;
     uint32_t maxObjectCount;
     VriAccelerationStructureBuildFlags flags; /* 0, PreferFastTrace or PreferFastBuild */
-    /* Triangles */
+    /* Triangles, TriangleTemplate and InstantiateTriangle */
     uint32_t maxTrianglesPerCluster;
     uint32_t maxVerticesPerCluster;
     uint32_t maxTotalTriangleCount;
@@ -71,6 +75,27 @@ typedef struct VriTriangleClusterRecord
     uint64_t vertexBuffer;
     uint64_t reservedAddresses[3];
 } VriTriangleClusterRecord;
+
+/* Build reusable topology. triangle.vertexBuffer may be zero. An optional
+   templateBoundsAlignment-aligned address points to six floats (minXYZ, maxXYZ)
+   enclosing every future instance of this template. Zero means unrestricted. */
+typedef struct VriTriangleClusterTemplateRecord
+{
+    VriTriangleClusterRecord triangle;
+    uint64_t boundingBoxLimit;
+} VriTriangleClusterTemplateRecord;
+
+/* Instantiate a CLAS with the template's topology and new float3 positions.
+   Keep the template alive through instantiation. Offsets add to the template
+   IDs. The high eight bits of geometryIndexOffset must be zero. */
+typedef struct VriTriangleClusterInstanceRecord
+{
+    uint32_t clusterIdOffset;
+    uint32_t geometryIndexOffset;
+    uint64_t templateAddress;
+    uint64_t vertexBuffer; /* required if the template omitted positions */
+    uint64_t vertexBufferStride; /* bytes */
+} VriTriangleClusterInstanceRecord;
 
 /* Byte widths 1, 2 and 4 denote unsigned 8-, 16- and 32-bit indices.
    The unused micromap index format must also be a single bit. */
