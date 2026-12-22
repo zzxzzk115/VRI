@@ -25,7 +25,7 @@
             rd.Format              = DXGI_FORMAT_UNKNOWN;
             rd.SampleDesc.Count    = 1;
             rd.Layout              = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            if (desc->usage & VriBufferUsage_StorageBuffer)
+            if (desc->usage & (VriBufferUsage_StorageBuffer | VriBufferUsage_AccelerationStorage))
                 rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             const D3D12_RESOURCE_ALLOCATION_INFO ai = Dev(device)->Device()->GetResourceAllocationInfo(0, 1, &rd);
             o->size                                 = ai.SizeInBytes;
@@ -146,7 +146,13 @@
                 return VriResult_InvalidArgument;
             }
             D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
-            if (m->heapType == D3D12_HEAP_TYPE_UPLOAD)
+            if (b->usage & VriBufferUsage_AccelerationStorage)
+            {
+                if (m->heapType != D3D12_HEAP_TYPE_DEFAULT)
+                    return VriResult_InvalidArgument;
+                state = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+            }
+            else if (m->heapType == D3D12_HEAP_TYPE_UPLOAD)
                 state = D3D12_RESOURCE_STATE_GENERIC_READ;
             else if (m->heapType == D3D12_HEAP_TYPE_READBACK)
                 state = D3D12_RESOURCE_STATE_COPY_DEST;

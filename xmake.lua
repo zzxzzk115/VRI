@@ -23,6 +23,12 @@ set_config("root", is_root)
 set_config("project_dir", os.scriptdir())
 
 -- global options
+option("vri_d3d12_nvapi")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Enable NVIDIA cluster acceleration structures on D3D12 (Windows x64)")
+option_end()
+
 option("vri_build_examples") -- build examples?
     set_default(is_root and not is_plat("android") and not is_plat("wasm"))
     set_showmenu(true)

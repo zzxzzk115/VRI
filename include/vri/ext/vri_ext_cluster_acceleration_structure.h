@@ -1,7 +1,7 @@
 /*
  * Opt in with VriFeature_ClusterAccelerationStructure and RayQuery or RayTracing.
  * Query VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE after checking the grant.
- * Vulkan (VK_NV_cluster_acceleration_structure), implicit destinations.
+ * Vulkan (VK_NV_cluster_acceleration_structure) or D3D12 (NVAPI), implicit destinations.
  *
  * Build triangle clusters (CLAS), then build a bottom level from their addresses.
  * Only the latter addresses go into conventional TLAS instance records. Keep both
@@ -108,7 +108,7 @@ static inline uint32_t vriClusterCountsAndFormats(uint32_t triangles, uint32_t v
 typedef struct VriClusterBottomLevelRecord
 {
     uint32_t clusterCount;
-    uint32_t addressStride; /* at least 8 bytes */
+    uint32_t addressStride; /* Vulkan: >= 8. D3D12: reserved, set 0 for packed 8-byte addresses. */
     uint64_t clusterAddresses; /* address of the array of CLAS addresses */
 } VriClusterBottomLevelRecord;
 
@@ -116,7 +116,8 @@ typedef struct VriClusterBottomLevelRecord
    AccelerationBuildInput). size is the accessible byte range at offset. Zero
    stride selects tightly packed elements. Flat regions have zero stride.
    Alignment applies to device address + offset. Regions must not overlap.
-   Zero initialize unused optional regions. */
+   Zero initialize unused optional regions. D3D12 requires tightly packed input
+   records, device-local writable regions and distinct input and output buffers. */
 typedef struct VriClusterBuildDesc
 {
     VriClusterBuildInput input;

@@ -109,7 +109,9 @@ namespace
         VriBufferUsageFlags instanceUsage = VriBufferUsage_AccelerationBuildInput;
         if (clustered)
             instanceUsage |= VriBufferUsage_StorageBuffer;
-        VriBuffer* ibuf = hostBuf(sizeof(AsInstance), instanceUsage, nullptr);
+        const bool deviceInstances = clustered && api == VriGraphicsAPI_D3D12;
+        VriBuffer* ibuf =
+            hostBuf(sizeof(AsInstance), deviceInstances ? VriBufferUsage_TransferSrc : instanceUsage, nullptr);
 
         VriAsGeometryDesc blasGeom {};
         blasGeom.type                   = VriAsGeometryType_Triangles;
@@ -142,6 +144,16 @@ namespace
         }
         std::memcpy(c.MapBuffer(ibuf, 0, sizeof(inst)), &inst, sizeof(inst));
         c.UnmapBuffer(ibuf);
+        VriBuffer* instanceUpload = nullptr;
+        if (deviceInstances)
+        {
+            instanceUpload = ibuf;
+            VriBufferDesc desc {};
+            desc.size           = sizeof(inst);
+            desc.usage          = instanceUsage | VriBufferUsage_TransferDst;
+            desc.memoryLocation = VriMemoryLocation_Device;
+            REQUIRE(c.CreateBuffer(dev, &desc, &ibuf) == VriResult_Success);
+        }
 
         VriAsGeometryDesc tlasGeom {};
         tlasGeom.type                     = VriAsGeometryType_Instances;
@@ -243,6 +255,11 @@ namespace
         REQUIRE(c.CreateFence(dev, 0, &fence) == VriResult_Success);
 
         REQUIRE(c.BeginCommandBuffer(cmd) == VriResult_Success);
+        if (instanceUpload)
+        {
+            const VriBufferCopyDesc copy {0, 0, sizeof(inst)};
+            c.CmdCopyBuffer(cmd, ibuf, instanceUpload, &copy);
+        }
         if (clustered)
             scene.Build(
                 c, dev, cmd, vbuf, {ibuf, offsetof(AsInstance, blasReference), 0, 8}, !attributes, useTemplates);
@@ -357,6 +374,8 @@ namespace
         for (auto* b : scene.buffers)
             c.DestroyBuffer(b);
         c.DestroyBuffer(ibuf);
+        if (instanceUpload)
+            c.DestroyBuffer(instanceUpload);
         c.DestroyBuffer(vbuf);
     }
 } // namespace
@@ -382,6 +401,14 @@ TEST_CASE("Vulkan ray query: cluster templates with new positions, transformed b
 TEST_CASE("D3D12 ray query: inline trace in a compute shader")
 {
     RunRayQuery(VriGraphicsAPI_D3D12, g_rayqueryDxilCS, sizeof(g_rayqueryDxilCS));
+}
+TEST_CASE("D3D12 ray query: cluster BLAS hit and miss")
+{
+    RunRayQuery(VriGraphicsAPI_D3D12, g_rayqueryDxilCS, sizeof(g_rayqueryDxilCS), false, true);
+}
+TEST_CASE("D3D12 ray query: cluster templates with new positions, hit and miss")
+{
+    RunRayQuery(VriGraphicsAPI_D3D12, g_rayqueryDxilCS, sizeof(g_rayqueryDxilCS), false, true, true);
 }
 // Metal transpiles the SPIR-V ray query (OpRayQuery*) to metal::raytracing via SPIRV-Cross.
 TEST_CASE("Metal ray query: inline trace in a compute shader")

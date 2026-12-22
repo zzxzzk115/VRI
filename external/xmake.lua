@@ -63,6 +63,9 @@ end
 -- themselves come from the system (add_syslinks in source/xmake.lua).
 if has_config("vri_backend_d3d12") and is_plat("windows") then
     add_requires("directx12-agility 1.618.1")
+    if has_config("vri_d3d12_nvapi") and is_arch("x64") then
+        add_requires("nvapi 2025.12.18")
+    end
 end
 
 -- Examples windowing (matches libvultra)

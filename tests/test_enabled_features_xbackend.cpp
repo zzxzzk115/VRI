@@ -81,11 +81,7 @@ TEST_CASE("cluster acceleration structures: missing prerequisites and fallback")
     VriGraphicsAPI api     = VriGraphicsAPI_Vulkan;
     uint64_t       request = VriFeature_ClusterAccelerationStructure;
     SUBCASE("Vulkan without either traversal feature") {}
-    SUBCASE("D3D12 with the optional cluster request")
-    {
-        api = VriGraphicsAPI_D3D12;
-        request |= VriFeature_RayQuery;
-    }
+    SUBCASE("D3D12 without either traversal feature") { api = VriGraphicsAPI_D3D12; }
     VriDevice* dev = nullptr;
     if (Create(api, request, true, &dev) != VriResult_Success)
     {

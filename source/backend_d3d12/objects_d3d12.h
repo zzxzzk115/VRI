@@ -44,6 +44,7 @@ namespace vri::d3d12
 
     struct BufferD3D12
     {
+        VriBufferUsageFlags    usage  = 0;
         DeviceD3D12*           device = nullptr;
         ComPtr<ID3D12Resource> resource;
         uint64_t               size            = 0;

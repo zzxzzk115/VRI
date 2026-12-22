@@ -19,6 +19,14 @@
 
 namespace vri::d3d12
 {
+#ifdef VRI_D3D12_NVAPI
+    DeviceD3D12::ClusterRuntime::~ClusterRuntime()
+    {
+        if (active)
+            ShutdownClusters();
+    }
+#endif
+
     DeviceD3D12::~DeviceD3D12()
     {
         // Unregister the debug-message callback before any D3D12 object is released: object
@@ -478,6 +486,17 @@ namespace vri::d3d12
         if (requested & VriFeature_ExternalMemory)
             granted |= VriFeature_ExternalMemory;
 
+        if (requested & VriFeature_ClusterAccelerationStructure)
+        {
+#ifdef VRI_D3D12_NVAPI
+            m_clusterRuntime.active = (granted & (VriFeature_RayTracing | VriFeature_RayQuery)) && InitClusters(*this);
+            if (m_clusterRuntime.active)
+                granted |= VriFeature_ClusterAccelerationStructure;
+#endif
+            if (!(granted & VriFeature_ClusterAccelerationStructure) &&
+                fail("cluster acceleration structures require NVAPI cluster operations and DXR traversal"))
+                return VriResult_Unsupported;
+        }
         m_enabledFeatures = granted;
         return VriResult_Success;
     }
@@ -563,12 +582,14 @@ namespace vri::d3d12
         else
             m_desc.hasTimestampQueries = VRI_FALSE;
 
-        m_desc.enabledFeatures         = m_enabledFeatures;
-        m_desc.hasVariableShadingRate  = (m_enabledFeatures & VriFeature_VariableShadingRate) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasMeshShader           = (m_enabledFeatures & VriFeature_MeshShader) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasRayTracing           = (m_enabledFeatures & VriFeature_RayTracing) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasOpacityMicromap      = (m_enabledFeatures & VriFeature_OpacityMicromap) ? VRI_TRUE : VRI_FALSE;
-        m_desc.hasRayQuery             = (m_enabledFeatures & VriFeature_RayQuery) ? VRI_TRUE : VRI_FALSE;
+        m_desc.enabledFeatures        = m_enabledFeatures;
+        m_desc.hasVariableShadingRate = (m_enabledFeatures & VriFeature_VariableShadingRate) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasMeshShader          = (m_enabledFeatures & VriFeature_MeshShader) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasRayTracing          = (m_enabledFeatures & VriFeature_RayTracing) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasOpacityMicromap     = (m_enabledFeatures & VriFeature_OpacityMicromap) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasRayQuery            = (m_enabledFeatures & VriFeature_RayQuery) ? VRI_TRUE : VRI_FALSE;
+        m_desc.hasClusterAccelerationStructure =
+            (m_enabledFeatures & VriFeature_ClusterAccelerationStructure) ? VRI_TRUE : VRI_FALSE;
         m_desc.hasShaderAtomicInt64    = (m_enabledFeatures & VriFeature_ShaderAtomicInt64) ? VRI_TRUE : VRI_FALSE;
         m_desc.hasBindless             = (m_enabledFeatures & VriFeature_Bindless) ? VRI_TRUE : VRI_FALSE;
         m_desc.hasExternalMemory       = (m_enabledFeatures & VriFeature_ExternalMemory) ? VRI_TRUE : VRI_FALSE;
@@ -690,6 +711,12 @@ namespace vri::d3d12
         if (m_enabledFeatures & (VriFeature_RayTracing | VriFeature_RayQuery))
             m_registry.Register(
                 VRI_INTERFACE_RAYTRACING, GetRayTracingInterfaceD3D12(), sizeof(VriRayTracingInterface));
+#ifdef VRI_D3D12_NVAPI
+        if (m_enabledFeatures & VriFeature_ClusterAccelerationStructure)
+            m_registry.Register(VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE,
+                                GetClusterInterfaceD3D12(),
+                                sizeof(VriClusterAccelerationStructureInterface));
+#endif
         if (m_enabledFeatures & VriFeature_OpacityMicromap)
             m_registry.Register(
                 VRI_INTERFACE_OMM, GetOpacityMicromapInterfaceD3D12(), sizeof(VriOpacityMicromapInterface));

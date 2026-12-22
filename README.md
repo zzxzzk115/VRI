@@ -97,7 +97,7 @@ How each feature is supported on each backend:
 | Tessellation | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
 | Mesh shaders | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Ray tracing | ✅ | ✅ | ✅ | 🟡 | 🟡 | ❌ | ❌ |
-| [Cluster acceleration structures](DETAIL.md#cluster-acceleration-structures) | ✅ | ⬜ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| [Cluster acceleration structures](DETAIL.md#cluster-acceleration-structures) | ✅ | ✅ (NVAPI) | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Opacity micromaps | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Variable rate shading | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Conservative rasterization | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |

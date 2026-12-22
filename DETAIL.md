@@ -441,9 +441,23 @@ an open review stack, not a release announcement.
 ## Cluster acceleration structures
 
 Vulkan devices with [VK_NV_cluster_acceleration_structure](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_cluster_acceleration_structure.html)
+and D3D12 devices with [NVAPI cluster operations](https://docs.nvidia.com/nvapi/group__dx.html)
 can build a batch of triangle clusters (CLAS) on the GPU and group them into one or more bottom-level
 acceleration structures. The resulting addresses fit the usual TLAS instance records. A CLAS address
 itself cannot be used as the instance reference.
+
+On Windows x64, configure with `xmake f --vri_backend_d3d12=y --vri_d3d12_nvapi=y` to link the
+optional NVIDIA SDK. The default build has no NVAPI dependency. A driver capability query gates
+the interface for the selected device. Both direct builds and templates support DXR inline queries.
+
+For D3D12 use tightly packed input records, with `VriClusterBottomLevelRecord::addressStride` set
+to zero (reserved in NVAPI, always eight-byte references). Vulkan uses eight for packed references.
+Use device memory for storage, scratch and GPU-written buffers, including instance records. Stage
+initial instance data with a copy. Keep input records and output UAVs in separate resources within
+each command. Give address outputs consumed by another build both `StorageBuffer` and
+`AccelerationBuildInput` usage so VRI transitions them to non-pixel shader reads. For addresses
+embedded in records, the caller supplies readable vertex, index and bounds data. AS storage
+remains in the DXR acceleration structure state.
 
 Request `VriFeature_ClusterAccelerationStructure` with `VriFeature_RayQuery`, `VriFeature_RayTracing`
 or both. With `bestEffort`, check the traversal flag as well as `hasClusterAccelerationStructure`.

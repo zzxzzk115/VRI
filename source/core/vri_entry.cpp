@@ -70,7 +70,7 @@ namespace
     // Whether `api` implements every feature the caller insists on.
     bool ImplementsRequiredFeatures(VriGraphicsAPI api, const VriDeviceCreationDesc& desc)
     {
-        if (api != VriGraphicsAPI_Vulkan && api != VriGraphicsAPI_Software &&
+        if (api != VriGraphicsAPI_Vulkan && api != VriGraphicsAPI_D3D12 && api != VriGraphicsAPI_Software &&
             (desc.enabledFeatures & VriFeature_ClusterAccelerationStructure) && desc.bestEffort == VRI_FALSE)
         {
             ReportCreationError(desc, "cluster acceleration structures are not implemented by the requested backend");
