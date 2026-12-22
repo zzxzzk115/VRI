@@ -1,7 +1,7 @@
 /*
  * Opt in with VriFeature_ClusterAccelerationStructure and RayQuery or RayTracing.
  * Query VRI_INTERFACE_CLUSTER_ACCELERATION_STRUCTURE after checking the grant.
- * Vulkan (VK_NV_cluster_acceleration_structure), implicit destinations.
+ * Vulkan (VK_NV_cluster_acceleration_structure) or D3D12 (NVAPI), implicit destinations.
  *
  * Build triangle clusters (CLAS), then build a bottom level from their addresses.
  * Only the latter addresses go into conventional TLAS instance records. Keep both
@@ -22,12 +22,16 @@ typedef struct VriClusterProperties
     uint32_t scratchAlignment;
     uint32_t clusterAlignment;
     uint32_t bottomLevelAlignment;
+    uint32_t templateAlignment;
+    uint32_t templateBoundsAlignment;
 } VriClusterProperties;
 
 typedef enum VriClusterBuildType
 {
     VriClusterBuildType_Triangles = 0,
     VriClusterBuildType_BottomLevel,
+    VriClusterBuildType_TriangleTemplate,
+    VriClusterBuildType_InstantiateTriangle,
     VriClusterBuildType_MaxEnum = 0x7fffffff
 } VriClusterBuildType;
 
@@ -38,7 +42,7 @@ typedef struct VriClusterBuildInput
     VriClusterBuildType type;
     uint32_t maxObjectCount;
     VriAccelerationStructureBuildFlags flags; /* 0, PreferFastTrace or PreferFastBuild */
-    /* Triangles */
+    /* Triangles, TriangleTemplate and InstantiateTriangle */
     uint32_t maxTrianglesPerCluster;
     uint32_t maxVerticesPerCluster;
     uint32_t maxTotalTriangleCount;
@@ -72,6 +76,27 @@ typedef struct VriTriangleClusterRecord
     uint64_t reservedAddresses[3];
 } VriTriangleClusterRecord;
 
+/* Build reusable topology. triangle.vertexBuffer may be zero. An optional
+   templateBoundsAlignment-aligned address points to six floats (minXYZ, maxXYZ)
+   enclosing every future instance of this template. Zero means unrestricted. */
+typedef struct VriTriangleClusterTemplateRecord
+{
+    VriTriangleClusterRecord triangle;
+    uint64_t boundingBoxLimit;
+} VriTriangleClusterTemplateRecord;
+
+/* Instantiate a CLAS with the template's topology and new float3 positions.
+   Keep the template alive through instantiation. Offsets add to the template
+   IDs. The high eight bits of geometryIndexOffset must be zero. */
+typedef struct VriTriangleClusterInstanceRecord
+{
+    uint32_t clusterIdOffset;
+    uint32_t geometryIndexOffset;
+    uint64_t templateAddress;
+    uint64_t vertexBuffer; /* always required on D3D12; Vulkan can reuse template positions */
+    uint64_t vertexBufferStride; /* bytes */
+} VriTriangleClusterInstanceRecord;
+
 /* Byte widths 1, 2 and 4 denote unsigned 8-, 16- and 32-bit indices.
    The unused micromap index format must also be a single bit. */
 static inline uint32_t vriClusterCountsAndFormats(uint32_t triangles, uint32_t vertices, uint32_t indexBytes)
@@ -83,7 +108,7 @@ static inline uint32_t vriClusterCountsAndFormats(uint32_t triangles, uint32_t v
 typedef struct VriClusterBottomLevelRecord
 {
     uint32_t clusterCount;
-    uint32_t addressStride; /* at least 8 bytes */
+    uint32_t addressStride; /* Vulkan: >= 8. D3D12: reserved, set 0 for packed 8-byte addresses. */
     uint64_t clusterAddresses; /* address of the array of CLAS addresses */
 } VriClusterBottomLevelRecord;
 
@@ -91,7 +116,8 @@ typedef struct VriClusterBottomLevelRecord
    AccelerationBuildInput). size is the accessible byte range at offset. Zero
    stride selects tightly packed elements. Flat regions have zero stride.
    Alignment applies to device address + offset. Regions must not overlap.
-   Zero initialize unused optional regions. */
+   Zero initialize unused optional regions. D3D12 requires tightly packed input
+   records, device-local writable regions and distinct input and output buffers. */
 typedef struct VriClusterBuildDesc
 {
     VriClusterBuildInput input;

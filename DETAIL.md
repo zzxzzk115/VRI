@@ -441,9 +441,23 @@ an open review stack, not a release announcement.
 ## Cluster acceleration structures
 
 Vulkan devices with [VK_NV_cluster_acceleration_structure](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_cluster_acceleration_structure.html)
+and D3D12 devices with [NVAPI cluster operations](https://docs.nvidia.com/nvapi/group__dx.html)
 can build a batch of triangle clusters (CLAS) on the GPU and group them into one or more bottom-level
 acceleration structures. The resulting addresses fit the usual TLAS instance records. A CLAS address
 itself cannot be used as the instance reference.
+
+On Windows x64, configure with `xmake f --vri_backend_d3d12=y --vri_d3d12_nvapi=y` to link the
+optional NVIDIA SDK. The default build has no NVAPI dependency. A driver capability query gates
+the interface for the selected device. Both direct builds and templates support DXR inline queries.
+
+For D3D12 use tightly packed input records, with `VriClusterBottomLevelRecord::addressStride` set
+to zero (reserved in NVAPI, always eight-byte references). Vulkan uses eight for packed references.
+Use device memory for storage, scratch and GPU-written buffers, including instance records. Stage
+initial instance data with a copy. Keep input records and output UAVs in separate resources within
+each command. Give address outputs consumed by another build both `StorageBuffer` and
+`AccelerationBuildInput` usage so VRI transitions them to non-pixel shader reads. For addresses
+embedded in records, the caller supplies readable vertex, index and bounds data. AS storage
+remains in the DXR acceleration structure state.
 
 Request `VriFeature_ClusterAccelerationStructure` with `VriFeature_RayQuery`, `VriFeature_RayTracing`
 or both. With `bestEffort`, check the traversal flag as well as `hasClusterAccelerationStructure`.
@@ -467,9 +481,22 @@ with `VriResult_Unsupported` when either the extension or the traversal prerequi
    both `StorageBuffer` and `AccelerationBuildInput`. Build the TLAS normally. Keep the CLAS and
    bottom-level storage alive while the TLAS is in use. No CPU address readback is needed.
 
-The initial interface covers implicit destinations and one geometry index per cluster. It leaves mesh
-partitioning, template instantiation and relocation to future work. See [the two-cluster fixture](tests/cluster_scene.h)
-for the shared scratch and instance setup used by the inline and pipeline tests.
+For deforming meshes, replace the direct triangle build with two operations. Size each separately
+using the triangle limits, including aggregate vertex and triangle counts.
+
+1. Build `TriangleTemplate` once from `VriTriangleClusterTemplateRecord` entries. Use `templateAlignment`
+   for storage. Reference positions are optional. Omit the bounds address unless the box encloses
+   every pose. Write the resulting addresses directly into the `templateAddress` fields of a strided
+   `VriTriangleClusterInstanceRecord` array with both storage and build input usage.
+2. For each pose, use `InstantiateTriangle` with the new float3 positions and a byte stride of 12 for
+   packed data. D3D12 always requires positions at instantiation. NVAPI only uses reference positions
+   to optimize template creation. Vulkan permits a zero address when the template contains positions.
+   Use `clusterAlignment` for the resulting CLAS. The template must remain live until
+   instantiation finishes. Assemble the bottom level from the instantiated addresses as in step 3.
+   Wait for any earlier traversal before overwriting live CLAS or bottom-level storage.
+
+The interface covers implicit destinations and one geometry index per cluster. Mesh partitioning
+is application-owned. See [the two-cluster fixture](tests/cluster_scene.h) for both paths.
 
 ## Cooperative-vector shader inference
 

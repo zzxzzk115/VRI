@@ -213,7 +213,9 @@ namespace vri::vk
                                        p.maxClusterGeometryIndex,
                                        p.clusterScratchByteAlignment,
                                        p.clusterByteAlignment,
-                                       p.clusterBottomLevelByteAlignment};
+                                       p.clusterBottomLevelByteAlignment,
+                                       p.clusterTemplateByteAlignment,
+                                       p.clusterTemplateBoundsByteAlignment};
             }
         }
         if (m_enabledFeatures & VriFeature_CooperativeVector)

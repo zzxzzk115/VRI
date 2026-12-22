@@ -54,38 +54,40 @@ namespace vri::d3d12
             }
 
             // Shareable committed resource: DEFAULT (device-local) heap, SHARED flag.
-            const bool            uav = (desc->usage & VriBufferUsage_StorageBuffer) != 0;
-            D3D12_HEAP_PROPERTIES hp  = {};
-            hp.Type                   = D3D12_HEAP_TYPE_DEFAULT;
-            D3D12_RESOURCE_DESC rd    = {};
-            rd.Dimension              = D3D12_RESOURCE_DIMENSION_BUFFER;
-            rd.Width                  = desc->size;
-            rd.Height                 = 1;
-            rd.DepthOrArraySize       = 1;
-            rd.MipLevels              = 1;
-            rd.Format                 = DXGI_FORMAT_UNKNOWN;
-            rd.SampleDesc.Count       = 1;
-            rd.Layout                 = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            if (uav)
+            const bool asStorage = (desc->usage & VriBufferUsage_AccelerationStorage) != 0;
+            const bool uav       = !asStorage && (desc->usage & VriBufferUsage_StorageBuffer);
+            const auto state =
+                asStorage ? D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE : D3D12_RESOURCE_STATE_COMMON;
+            D3D12_HEAP_PROPERTIES hp = {};
+            hp.Type                  = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd   = {};
+            rd.Dimension             = D3D12_RESOURCE_DIMENSION_BUFFER;
+            rd.Width                 = desc->size;
+            rd.Height                = 1;
+            rd.DepthOrArraySize      = 1;
+            rd.MipLevels             = 1;
+            rd.Format                = DXGI_FORMAT_UNKNOWN;
+            rd.SampleDesc.Count      = 1;
+            rd.Layout                = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            if (uav || asStorage)
                 rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
             BufferD3D12* b = new BufferD3D12 {};
-            if (FAILED(d->Device()->CreateCommittedResource(&hp,
-                                                            D3D12_HEAP_FLAG_SHARED,
-                                                            &rd,
-                                                            D3D12_RESOURCE_STATE_COMMON,
-                                                            nullptr,
-                                                            IID_PPV_ARGS(&b->resource))))
+            if (FAILED(d->Device()->CreateCommittedResource(
+                    &hp, D3D12_HEAP_FLAG_SHARED, &rd, state, nullptr, IID_PPV_ARGS(&b->resource))))
             {
                 delete b;
                 d->ReportError("CreateCommittedResource (exportable buffer) failed");
                 return VriResult_Failure;
             }
-            b->device   = d;
-            b->size     = desc->size;
-            b->heapType = D3D12_HEAP_TYPE_DEFAULT;
-            b->state    = uav ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COMMON;
-            *out        = ToHandle(b);
+            b->device          = d;
+            b->usage           = desc->usage;
+            b->structureStride = desc->structureStride;
+            b->wantsUav        = uav;
+            b->size            = desc->size;
+            b->heapType        = D3D12_HEAP_TYPE_DEFAULT;
+            b->state           = uav ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : state;
+            *out               = ToHandle(b);
             return VriResult_Success;
         }
 

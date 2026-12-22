@@ -11,6 +11,18 @@ namespace vri::vk
     {
         using Triangles   = VkClusterAccelerationStructureBuildTriangleClusterInfoNV;
         using BottomLevel = VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV;
+        using Template    = VkClusterAccelerationStructureBuildTriangleClusterTemplateInfoNV;
+        using Instance    = VkClusterAccelerationStructureInstantiateClusterInfoNV;
+        static_assert(sizeof(VriTriangleClusterTemplateRecord) == sizeof(Template));
+        static_assert(offsetof(VriTriangleClusterTemplateRecord, boundingBoxLimit) ==
+                      offsetof(Template, instantiationBoundingBoxLimit));
+        static_assert(offsetof(Template, vertexBuffer) == offsetof(Triangles, vertexBuffer));
+        static_assert(sizeof(VriTriangleClusterInstanceRecord) == sizeof(Instance));
+        static_assert(offsetof(VriTriangleClusterInstanceRecord, templateAddress) ==
+                      offsetof(Instance, clusterTemplateAddress));
+        static_assert(offsetof(VriTriangleClusterInstanceRecord, vertexBuffer) == offsetof(Instance, vertexBuffer));
+        static_assert(offsetof(VriTriangleClusterInstanceRecord, vertexBufferStride) ==
+                      offsetof(Instance, vertexBuffer) + offsetof(VkStridedDeviceAddressNV, strideInBytes));
         static_assert(sizeof(VriTriangleClusterRecord) == sizeof(Triangles));
         static_assert(offsetof(VriTriangleClusterRecord, geometry) ==
                       offsetof(Triangles, baseGeometryIndexAndGeometryFlags));
@@ -30,7 +42,9 @@ namespace vri::vk
         // Own the pointed-to input here until the native call returns.
         struct Build
         {
-            VkClusterAccelerationStructureInputInfoNV info = {
+            uint32_t                                  recordSize = 0;
+            uint32_t                                  alignment  = 0;
+            VkClusterAccelerationStructureInputInfoNV info       = {
                 VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_INPUT_INFO_NV};
             VkClusterAccelerationStructureTriangleClusterInputNV triangles = {
                 VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_TRIANGLE_CLUSTER_INPUT_NV};
@@ -52,6 +66,8 @@ namespace vri::vk
 
                 if (in.type == VriClusterBuildType_BottomLevel)
                 {
+                    recordSize = sizeof(BottomLevel);
+                    alignment  = p.bottomLevelAlignment;
                     if (!in.maxClustersPerBottomLevel || in.maxClustersPerBottomLevel > in.maxTotalClusterCount)
                         return false;
                     info.opType = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_CLUSTERS_BOTTOM_LEVEL_NV;
@@ -61,17 +77,35 @@ namespace vri::vk
                     return true;
                 }
 
-                if (in.type != VriClusterBuildType_Triangles || !in.maxTrianglesPerCluster ||
-                    !in.maxVerticesPerCluster || in.maxTrianglesPerCluster > p.maxTrianglesPerCluster ||
+                alignment = p.clusterAlignment;
+                switch (in.type)
+                {
+                    case VriClusterBuildType_Triangles:
+                        info.opType = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_NV;
+                        recordSize  = sizeof(Triangles);
+                        break;
+                    case VriClusterBuildType_TriangleTemplate:
+                        info.opType = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_TEMPLATE_NV;
+                        recordSize  = sizeof(Template);
+                        alignment   = p.templateAlignment;
+                        break;
+                    case VriClusterBuildType_InstantiateTriangle:
+                        info.opType = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_INSTANTIATE_TRIANGLE_CLUSTER_NV;
+                        recordSize  = sizeof(Instance);
+                        break;
+                    default:
+                        return false;
+                }
+                if (!in.maxTrianglesPerCluster || !in.maxVerticesPerCluster ||
+                    in.maxTrianglesPerCluster > p.maxTrianglesPerCluster ||
                     in.maxVerticesPerCluster > p.maxVerticesPerCluster ||
                     in.maxTrianglesPerCluster > in.maxTotalTriangleCount ||
                     in.maxVerticesPerCluster > in.maxTotalVertexCount ||
                     in.maxGeometryIndex >= p.maxClusterGeometryIndex)
                     return false;
-                info.opType                     = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_NV;
-                info.opInput.pTriangleClusters  = &triangles;
-                triangles.vertexFormat          = VK_FORMAT_R32G32B32_SFLOAT;
-                triangles.maxGeometryIndexValue = in.maxGeometryIndex;
+                info.opInput.pTriangleClusters          = &triangles;
+                triangles.vertexFormat                  = VK_FORMAT_R32G32B32_SFLOAT;
+                triangles.maxGeometryIndexValue         = in.maxGeometryIndex;
                 triangles.maxClusterUniqueGeometryCount = 1;
                 triangles.maxClusterTriangleCount       = in.maxTrianglesPerCluster;
                 triangles.maxClusterVertexCount         = in.maxVerticesPerCluster;
@@ -160,26 +194,19 @@ namespace vri::vk
 
             VkClusterAccelerationStructureCommandsInfoNV op = {
                 VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
-            op.input          = build.info;
-            const bool bottom = in.type == VriClusterBuildType_BottomLevel;
-            const auto n      = in.maxObjectCount;
-            const auto sizes  = build.Sizes(d);
+            op.input         = build.info;
+            const auto n     = in.maxObjectCount;
+            const auto sizes = build.Sizes(d);
             // srcInfosArray and srcInfosCount use AS build input buffers (VUIDs 12305/12306).
             // Their synchronization access remains INDIRECT_COMMAND_READ.
             constexpr auto buildInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
             constexpr auto storage    = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            if (!Region(d,
-                        desc->records,
-                        buildInput,
-                        8,
-                        bottom ? sizeof(BottomLevel) : sizeof(Triangles),
-                        n,
-                        op.srcInfosArray) ||
+            if (!Region(d, desc->records, buildInput, 8, build.recordSize, n, op.srcInfosArray) ||
                 (desc->count.buffer && !Flat(d, desc->count, buildInput, 4, 4, op.srcInfosCount)) ||
                 !Flat(d,
                       desc->storage,
                       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-                      bottom ? p.bottomLevelAlignment : p.clusterAlignment,
+                      build.alignment,
                       sizes.storageSize,
                       op.dstImplicitData) ||
                 !Flat(d, desc->scratch, storage, p.scratchAlignment, sizes.scratchSize, op.scratchData) ||

@@ -88,7 +88,16 @@ VriResult VRI_CALL CreateBuffer(VriDevice* device, const VriBufferDesc* desc, Vr
     // COMMON. We still TRACK storage buffers as UNORDERED_ACCESS: a buffer promotes
     // COMMON->UAV implicitly on first GPU access, so after the compute write the readback
     // barrier correctly emits UAV->COPY_SOURCE (StateBefore comes from the tracked state).
-    const bool                  uav = (heap == D3D12_HEAP_TYPE_DEFAULT) && (desc->usage & VriBufferUsage_StorageBuffer);
+    // DXR storage must stay in its creation state for the entire resource lifetime.
+    const bool asStorage = (desc->usage & VriBufferUsage_AccelerationStorage) != 0;
+    if (asStorage && heap != D3D12_HEAP_TYPE_DEFAULT)
+    {
+        *out = nullptr;
+        return VriResult_InvalidArgument;
+    }
+    if (asStorage)
+        state = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+    const bool uav = !asStorage && (heap == D3D12_HEAP_TYPE_DEFAULT) && (desc->usage & VriBufferUsage_StorageBuffer);
     const D3D12_RESOURCE_STATES trackedState = uav ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : state;
 
     D3D12_HEAP_PROPERTIES hp = {};
@@ -102,11 +111,12 @@ VriResult VRI_CALL CreateBuffer(VriDevice* device, const VriBufferDesc* desc, Vr
     rd.Format                = DXGI_FORMAT_UNKNOWN;
     rd.SampleDesc.Count      = 1;
     rd.Layout                = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    if (uav)
+    if (uav || asStorage)
         rd.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
     BufferD3D12* b     = new BufferD3D12 {};
     b->device          = d;
+    b->usage           = desc->usage;
     b->size            = desc->size;
     b->structureStride = desc->structureStride;
     b->wantsUav        = uav;
@@ -164,7 +174,13 @@ VriResult VRI_CALL MapBufferAsync(VriBuffer*              buffer,
 {
     return core::MapBufferNow(MapBuffer, buffer, offset, size, callback, userData);
 }
-uint64_t VRI_CALL GetBufferDeviceAddress(const VriBuffer*) { return 0; }
+uint64_t VRI_CALL GetBufferDeviceAddress(const VriBuffer* buffer)
+{
+    const auto* b = reinterpret_cast<const BufferD3D12*>(buffer);
+    constexpr auto addressable = VriBufferUsage_ShaderDeviceAddress | VriBufferUsage_AccelerationBuildInput |
+                                 VriBufferUsage_AccelerationStorage;
+    return b && b->resource && (b->usage & addressable) ? b->resource->GetGPUVirtualAddress() : 0;
+}
 
 VriResult VRI_CALL CreateTexture(VriDevice* device, const VriTextureDesc* desc, VriTexture** out)
 {

@@ -147,5 +147,9 @@ target("vri")
         -- over the stock SDK header. {public=true} so a consuming exe can deploy the
         -- Agility runtime (D3D12Core.dll) + set D3D12SDKVersion when it needs DXR 1.2.
         add_packages("directx12-agility", {public = true})
+        if has_config("vri_d3d12_nvapi") and is_arch("x64") then
+            add_defines("VRI_D3D12_NVAPI")
+            add_packages("nvapi", {public = true})
+        end
     end
 target_end()

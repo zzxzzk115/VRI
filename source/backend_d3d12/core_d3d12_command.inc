@@ -106,7 +106,8 @@ void VRI_CALL CmdBarrier(VriCommandBuffer* cmd, const VriBarrierGroupDesc* g)
             continue;
         BufferD3D12*                b     = reinterpret_cast<BufferD3D12*>(bb.buffer);
         const D3D12_RESOURCE_STATES after = BufferStateForAccess(bb.after.access);
-        if (after == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && b->state == after)
+        if ((b->usage & VriBufferUsage_AccelerationStorage) ||
+            (after == D3D12_RESOURCE_STATE_UNORDERED_ACCESS && b->state == after))
             UavBarrier(c, b->resource.Get());
         else
             TransitionBuffer(c, b, after);

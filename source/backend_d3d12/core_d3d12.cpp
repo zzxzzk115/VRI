@@ -13,6 +13,10 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#ifdef VRI_D3D12_NVAPI
+#include "rt_d3d12.h"
+#include <nvapi.h>
+#endif
 
 namespace vri::d3d12
 {
@@ -51,6 +55,10 @@ namespace vri::d3d12
         // clang-format on
 
     } // namespace
+
+#ifdef VRI_D3D12_NVAPI
+#include "core_d3d12_clusters.inc"
+#endif
 
     const VriCoreInterface* GetCoreInterfaceD3D12()
     {

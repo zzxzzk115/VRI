@@ -77,6 +77,14 @@ namespace vri::d3d12
         void      FillRegistry();
         VriResult CreateDescriptorHeaps();
 
+#ifdef VRI_D3D12_NVAPI
+        // Last out. The driver still owns callbacks until all DXR objects are released.
+        struct ClusterRuntime
+        {
+            bool active = false;
+            ~ClusterRuntime();
+        } m_clusterRuntime;
+#endif
         ComPtr<IDXGIFactory4>          m_factory;
         ComPtr<IDXGIAdapter3>          m_adapter3; // chosen adapter, for QueryVideoMemoryInfo
         ComPtr<ID3D12Device>           m_device;
